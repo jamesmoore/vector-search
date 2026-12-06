@@ -1,5 +1,6 @@
 import json
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -71,6 +72,11 @@ def _wait_for_ready(process: subprocess.Popen, url: str, timeout: float) -> None
     deadline = monotonic() + timeout
     while (remaining := deadline - monotonic()) > 0:
         if (status := process.poll()) is not None:
+            if status == -signal.SIGILL:
+                raise EmbeddingError(
+                    "llama.cpp exited during startup with an illegal instruction (SIGILL). "
+                    "Check that the llama.cpp build supports this CPU."
+                )
             raise EmbeddingError(f"llama.cpp exited during startup with status {status}")
         try:
             with opener.open(f"{url}/health", timeout=min(remaining, 1)) as response:
