@@ -1,4 +1,4 @@
-FROM python:3.13-slim-trixie AS llama-build
+FROM python:3.15-slim-trixie AS llama-build
 ARG LLAMA_CPP_VERSION=b12977
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates cmake git libssl-dev \
@@ -12,7 +12,7 @@ RUN git clone --depth 1 --branch "${LLAMA_CPP_VERSION}" https://github.com/ggml-
         -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF \
     && cmake --build /build --target llama-server --parallel 2
 
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 VECTOR_SCAN_DB=/data/index.sqlite3 \
     HF_HOME=/models/huggingface LLAMA_CACHE=/models/llama.cpp
