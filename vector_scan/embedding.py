@@ -15,7 +15,7 @@ class Embedder:
         self.model = model
         self.api_key = api_key
         # Bump the version when changing the prompts or chunking.
-        self.configuration = json.dumps([self.url, self.model, 1])
+        self.configuration = json.dumps([self.model, 1])
 
     def document(self, text: str) -> tuple[float, ...]:
         return self._embed(f"title: none | text: {text}")
