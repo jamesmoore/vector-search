@@ -1,5 +1,6 @@
 import hashlib
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
@@ -27,7 +28,13 @@ class Match:
     score: float
 
 
-def scan(store: IndexStore, embedder: Embedder, root: Path) -> ScanResult:
+def scan(
+    store: IndexStore,
+    embedder: Embedder,
+    root: Path,
+    *,
+    on_embedded: Callable[[Path], None] | None = None,
+) -> ScanResult:
     root = root.resolve(strict=True)
     if not root.is_dir():
         raise ValueError(f"Scan path is not a directory: {root}")
@@ -47,24 +54,29 @@ def scan(store: IndexStore, embedder: Embedder, root: Path) -> ScanResult:
                     if path.is_symlink() or not path.is_file():
                         seen.discard(str(path))
                         continue
-                    status = _index_file(store, embedder, path, media_type)
+                    status, vector_count = _index_file(store, embedder, path, media_type)
                     setattr(result, status, getattr(result, status) + 1)
                 except (OSError, ValueError, EmbeddingError) as error:
                     result.errors.append(f"{path}: {error}")
+                    continue
+                if vector_count and on_embedded is not None:
+                    on_embedded(path)
         result.errors.extend(map(str, walk_errors))
         if not walk_errors:
             result.removed = store.remove_missing_files(root, seen)
     return result
 
 
-def _index_file(store: IndexStore, embedder: Embedder, path: Path, media_type: str) -> str:
+def _index_file(
+    store: IndexStore, embedder: Embedder, path: Path, media_type: str
+) -> tuple[str, int]:
     configuration = embedder.configuration
     before = path.stat()
     metadata = (before.st_mtime_ns, before.st_size)
     existing = store.get_file(str(path))
     if existing and (existing.mtime_ns, existing.size) == metadata:
         if existing.content[1] == media_type and store.has_document(configuration, existing.content):
-            return "unchanged"
+            return "unchanged", 0
 
     data = path.read_bytes()
     after = path.stat()
@@ -73,11 +85,14 @@ def _index_file(store: IndexStore, embedder: Embedder, path: Path, media_type: s
     digest = hashlib.sha256(data).hexdigest()
     content = (digest, media_type)
     status = "reused"
+    vector_count = 0
     if not store.has_document(configuration, content):
-        store.put_document(configuration, content, _document_vectors(embedder, data, media_type))
+        vectors = _document_vectors(embedder, data, media_type)
+        store.put_document(configuration, content, vectors)
+        vector_count = len(vectors)
         status = "embedded"
     store.put_file(IndexedFile(str(path), *metadata, content))
-    return status
+    return status, vector_count
 
 
 def _document_vectors(embedder: Embedder, data: bytes, media_type: str) -> list[Vector]:

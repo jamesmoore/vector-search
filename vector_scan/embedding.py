@@ -10,10 +10,13 @@ class EmbeddingError(Exception):
 
 
 class Embedder:
-    def __init__(self, url: str, model: str, api_key: str = ""):
+    def __init__(self, url: str, model: str, api_key: str = "", *, timeout: float = 60):
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Embedding request timeout must be a positive number of seconds")
         self.url = url.rstrip("/")
         self.model = model
         self.api_key = api_key
+        self.timeout = timeout
         # Bump the version when changing the prompts or chunking.
         self.configuration = json.dumps([self.model, 1])
 
@@ -41,13 +44,18 @@ class Embedder:
             headers=headers,
         )
         try:
-            with urlopen(request, timeout=60) as response:
+            with urlopen(request, timeout=self.timeout) as response:
                 payload = json.load(response)
         except HTTPError as error:
             with error:
                 detail = error.read(512).decode(errors="replace")
             raise EmbeddingError(f"Embedding server returned HTTP {error.code}: {detail}") from error
         except (URLError, OSError) as error:
+            reason = error.reason if isinstance(error, URLError) else error
+            if isinstance(reason, TimeoutError):
+                raise EmbeddingError(
+                    f"Embedding request timed out (HTTP timeout: {self.timeout:g}s)"
+                ) from error
             raise EmbeddingError(f"Could not reach embedding server: {error}") from error
         except ValueError as error:
             raise EmbeddingError("Embedding server returned invalid JSON") from error

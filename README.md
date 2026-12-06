@@ -40,6 +40,7 @@ Run locally from this directory with Python 3.10+ using
 | `VECTOR_SCAN_URL` | Unset, so the CLI starts a local server |
 | `VECTOR_SCAN_PORT` | `9931` for managed local mode, overridden by `--port` |
 | `VECTOR_SCAN_STARTUP_TIMEOUT` | `600` seconds for download and startup |
+| `VECTOR_SCAN_REQUEST_TIMEOUT` | HTTP timeout in seconds per embedding request, `300` in managed local mode and `60` with an explicit URL |
 | `VECTOR_SCAN_MODEL` | `embeddinggemma-2` |
 | `VECTOR_SCAN_API_KEY` | Unset |
 | `VECTOR_SCAN_DB` | `./vector-scan.sqlite3` locally, `/data/index.sqlite3` in Docker |

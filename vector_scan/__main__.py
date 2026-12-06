@@ -29,12 +29,18 @@ def main() -> int:
     model = os.environ.get("VECTOR_SCAN_MODEL", "embeddinggemma-2")
     database = Path(os.environ.get("VECTOR_SCAN_DB", "vector-scan.sqlite3"))
     try:
+        timeout = float(os.environ.get("VECTOR_SCAN_REQUEST_TIMEOUT", "60" if url else "300"))
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("VECTOR_SCAN_REQUEST_TIMEOUT must be a positive number of seconds")
         server = nullcontext(url) if url else _local_server(args.port, model)
         with server as endpoint, closing(SQLiteStore(database)) as store:
             api_key = os.environ.get("VECTOR_SCAN_API_KEY", "") if url else ""
-            embedder = Embedder(endpoint, model, api_key)
+            embedder = Embedder(endpoint, model, api_key, timeout=timeout)
             if args.command == "scan":
-                result = scan(store, embedder, args.path)
+                result = scan(
+                    store, embedder, args.path,
+                    on_embedded=lambda path: print(f"Vectorised {path}", file=sys.stderr, flush=True),
+                )
                 for error in result.errors:
                     print(error, file=sys.stderr)
                 print(
