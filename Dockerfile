@@ -1,5 +1,5 @@
 FROM python:3.13-slim-trixie AS llama-build
-ARG LLAMA_CPP_VERSION=b13004
+ARG LLAMA_CPP_VERSION=b12977
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates cmake git libssl-dev \
     && rm -rf /var/lib/apt/lists/*
