@@ -1,0 +1,4 @@
+*
+!Dockerfile
+!vector_scan/
+!vector_scan/*.py
