@@ -3,9 +3,12 @@ ARG LLAMA_CPP_VERSION=b13004
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates cmake git libssl-dev \
     && rm -rf /var/lib/apt/lists/*
+# GGML enables several optional x86 instructions even with GGML_NATIVE=OFF.
 RUN git clone --depth 1 --branch "${LLAMA_CPP_VERSION}" https://github.com/ggml-org/llama.cpp.git /src/llama.cpp \
     && cmake -S /src/llama.cpp -B /build -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DLLAMA_OPENSSL=ON \
+        -DGGML_SSE42=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF \
+        -DGGML_FMA=OFF -DGGML_F16C=OFF \
         -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF \
     && cmake --build /build --target llama-server --parallel 2
 
