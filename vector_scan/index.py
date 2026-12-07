@@ -2,7 +2,7 @@ import hashlib
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from itertools import chain
+from os import stat_result
 from pathlib import Path
 from time import perf_counter
 
@@ -35,6 +35,8 @@ def scan(
     root: Path,
     *,
     on_embedded: Callable[[Path, float], None] | None = None,
+    on_started: Callable[[Path], None] | None = None,
+    on_progress: Callable[[ScanResult, float | None], None] | None = None,
 ) -> ScanResult:
     root = root.resolve(strict=True)
     if not root.is_dir():
@@ -42,28 +44,36 @@ def scan(
     result = ScanResult()
     seen = set()
     walk_errors = []
-    with store.transaction(write=True):
-        for directory, _, names in os.walk(root, onerror=walk_errors.append):
-            for name in names:
-                path = Path(directory) / name
-                suffix = path.suffix.lower()
-                media_type = IMAGE_TYPES.get(suffix, "text/plain")
-                if suffix not in TEXT_EXTENSIONS and suffix not in IMAGE_TYPES:
+    for directory, _, names in os.walk(root, onerror=walk_errors.append):
+        for name in names:
+            path = Path(directory) / name
+            suffix = path.suffix.lower()
+            media_type = IMAGE_TYPES.get(suffix, "text/plain")
+            if suffix not in TEXT_EXTENSIONS and suffix not in IMAGE_TYPES:
+                continue
+            seen.add(str(path))
+            try:
+                if path.is_symlink() or not path.is_file():
+                    seen.discard(str(path))
                     continue
-                seen.add(str(path))
-                try:
-                    if path.is_symlink() or not path.is_file():
-                        seen.discard(str(path))
-                        continue
-                    status, embedding_seconds = _index_file(store, embedder, path, media_type)
-                    setattr(result, status, getattr(result, status) + 1)
-                except (OSError, ValueError, EmbeddingError) as error:
-                    result.errors.append(f"{path}: {error}")
-                    continue
-                if embedding_seconds is not None and on_embedded is not None:
-                    on_embedded(path, embedding_seconds)
-        result.errors.extend(map(str, walk_errors))
-        if not walk_errors:
+            except OSError as error:
+                result.errors.append(f"{path}: {error}")
+                continue
+            if on_started is not None:
+                on_started(path)
+            embedding_seconds = None
+            try:
+                status, embedding_seconds = _index_file(store, embedder, path, media_type)
+                setattr(result, status, getattr(result, status) + 1)
+            except (OSError, ValueError, EmbeddingError) as error:
+                result.errors.append(f"{path}: {error}")
+            if embedding_seconds is not None and on_embedded is not None:
+                on_embedded(path, embedding_seconds)
+            if on_progress is not None:
+                on_progress(result, embedding_seconds)
+    result.errors.extend(map(str, walk_errors))
+    if not walk_errors:
+        with store.transaction(write=True):
             result.removed = store.remove_missing_files(root, seen)
     return result
 
@@ -72,30 +82,41 @@ def _index_file(
     store: IndexStore, embedder: Embedder, path: Path, media_type: str
 ) -> tuple[str, float | None]:
     configuration = embedder.configuration
-    before = path.stat()
+    before = path.stat(follow_symlinks=False)
     metadata = (before.st_mtime_ns, before.st_size)
-    existing = store.get_file(str(path))
-    if existing and (existing.mtime_ns, existing.size) == metadata:
-        if existing.content[1] == media_type and store.has_document(configuration, existing.content):
-            return "unchanged", None
+    with store.transaction():
+        existing = store.get_file(str(path))
+        if existing and (existing.mtime_ns, existing.size) == metadata:
+            if existing.content[1] == media_type and store.has_document(configuration, existing.content):
+                return "unchanged", None
 
     data = path.read_bytes()
-    after = path.stat()
-    if (after.st_mtime_ns, after.st_size, after.st_ino) != (*metadata, before.st_ino):
+    if _file_version(path.stat(follow_symlinks=False)) != _file_version(before):
         raise OSError("File changed while it was being read; scan again")
-    digest = hashlib.sha256(data).hexdigest()
-    content = (digest, media_type)
-    status = "reused"
+    content = (hashlib.sha256(data).hexdigest(), media_type)
+    with store.transaction():
+        cached = store.has_document(configuration, content)
+    vectors = None
     embedding_seconds = None
-    if not store.has_document(configuration, content):
+    if not cached:
         started = perf_counter()
         vectors = _document_vectors(embedder, data, media_type)
         if vectors:
             embedding_seconds = perf_counter() - started
-        store.put_document(configuration, content, vectors)
-        status = "embedded"
-    store.put_file(IndexedFile(str(path), *metadata, content))
+
+    status = "reused"
+    with store.transaction(write=True):
+        if _file_version(path.stat(follow_symlinks=False)) != _file_version(before):
+            raise OSError("File changed before indexing finished; scan again")
+        if vectors is not None and not store.has_document(configuration, content):
+            store.put_document(configuration, content, vectors)
+            status = "embedded"
+        store.put_file(IndexedFile(str(path), *metadata, content))
     return status, embedding_seconds
+
+
+def _file_version(stat: stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def _document_vectors(embedder: Embedder, data: bytes, media_type: str) -> list[Vector]:
@@ -115,12 +136,12 @@ def search(store: IndexStore, embedder: Embedder, query: str, limit: int = 10) -
     if not query.strip() or limit < 1:
         raise ValueError("Search requires non-empty text and a positive result limit")
     with store.transaction():
-        rows = iter(store.live_vectors(embedder.configuration))
-        if (first := next(rows, None)) is None:
+        if next(iter(store.live_vectors(embedder.configuration)), None) is None:
             return []
-        query_vector = embedder.query(query.strip())
+    query_vector = embedder.query(query.strip())
+    with store.transaction():
         best = {}
-        for content, vector in chain((first,), rows):
+        for content, vector in store.live_vectors(embedder.configuration):
             if len(vector) != len(query_vector):
                 raise EmbeddingError("Vector dimensions differ; check the model and rebuild the index")
             score = sum(a * b for a, b in zip(query_vector, vector))

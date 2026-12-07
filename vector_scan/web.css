@@ -1,0 +1,58 @@
+:root {
+  color-scheme: light;
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #172823;
+  background: #f4f6f1;
+  --muted: #52635c;
+  --line: #dce3da;
+  --accent: #20624b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.shell { width: min(100% - 2rem, 54rem); margin-inline: auto; }
+header { border-bottom: 1px solid var(--line); background: #fff; }
+header .shell { min-height: 3.5rem; display: flex; align-items: center; }
+.brand { color: var(--accent); font-weight: 750; text-decoration: none; }
+main { padding: clamp(2rem, 7vw, 4rem) 0 3rem; }
+h1 { margin: 0 0 1.25rem; font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.1; letter-spacing: -.05em; }
+form { display: flex; gap: .625rem; margin-bottom: 2rem; }
+input, button { font: inherit; border-radius: .5rem; }
+input { min-width: 0; flex: 1; padding: .8rem 1rem; border: 1px solid #a4b3aa; background: white; color: inherit; }
+input::placeholder { color: var(--muted); }
+button { padding: .8rem 1.2rem; background: var(--accent); color: white; border: 1px solid transparent; font-weight: 650; cursor: pointer; }
+button:hover { background: #174a37; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.results-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; margin-bottom: .625rem; }
+.results-heading h2 { font-size: 1.125rem; margin: 0; }
+.results-heading span { color: var(--muted); font-size: .8rem; }
+.results { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: .75rem; background: white; }
+.result { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: clamp(.55rem, 2vw, 1rem); padding: .75rem; }
+.result + .result { border-top: 1px solid var(--line); }
+.thumb { display: grid; place-items: center; width: clamp(3.25rem, 10vw, 5rem); aspect-ratio: 1; border-radius: .35rem; overflow: hidden; background: #edf2e9; color: var(--muted); }
+.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.unavailable { text-align: center; font-size: .65rem; }
+.document { display: block; width: 1.25rem; height: 1.55rem; border: 2px solid var(--accent); border-radius: .2rem .45rem .2rem .2rem; position: relative; }
+.document::after { content: ""; position: absolute; top: .5rem; inset-inline: .2rem; height: .35rem; border-block: 1px solid var(--accent); }
+.file h3, .file p { margin: 0; overflow-wrap: anywhere; }
+.file h3 { font-size: .94rem; }
+.file p { color: var(--muted); font-size: .8rem; margin-top: .2rem; }
+.score { color: #18533e; background: #e9f2ea; padding: .2rem .4rem; border-radius: .3rem; font-size: .78rem; font-variant-numeric: tabular-nums; }
+.notice { padding: .9rem 1rem; background: white; border: 1px solid var(--line); border-radius: .5rem; color: var(--muted); }
+.error { color: #841e21; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+header .shell { justify-content: space-between; gap: 1rem; }
+nav { display: flex; gap: .375rem; }
+nav a { color: var(--muted); padding: .4rem .65rem; border-radius: .4rem; text-decoration: none; }
+nav a[aria-current="page"] { color: var(--accent); background: #edf2e9; font-weight: 650; }
+h2 { font-size: 1.15rem; }
+.muted { color: var(--muted); }
+.directories, .jobs { list-style: none; margin: 0 0 1.75rem; padding: 0; border: 1px solid var(--line); border-radius: .75rem; background: #fff; }
+.directory, .job { padding: .8rem 1rem; overflow-wrap: anywhere; }
+.directory + .directory, .job + .job { border-top: 1px solid var(--line); }
+.directory, .job-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+.directory form { margin: 0; }
+.directory button { padding: .35rem .625rem; font-size: .875rem; }
+button.secondary { background: #fff; color: var(--accent); border-color: var(--line); }
+button.secondary:hover { background: #edf2e9; }
+.job p { margin: .3rem 0; font-size: .875rem; }
+.job details { font-size: .875rem; margin-top: .45rem; }
