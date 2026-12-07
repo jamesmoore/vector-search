@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
+from time import perf_counter
 
 from .embedding import Embedder, EmbeddingError
 from .storage import IndexedFile, IndexStore, Vector
@@ -33,7 +34,7 @@ def scan(
     embedder: Embedder,
     root: Path,
     *,
-    on_embedded: Callable[[Path], None] | None = None,
+    on_embedded: Callable[[Path, float], None] | None = None,
 ) -> ScanResult:
     root = root.resolve(strict=True)
     if not root.is_dir():
@@ -54,13 +55,13 @@ def scan(
                     if path.is_symlink() or not path.is_file():
                         seen.discard(str(path))
                         continue
-                    status, vector_count = _index_file(store, embedder, path, media_type)
+                    status, embedding_seconds = _index_file(store, embedder, path, media_type)
                     setattr(result, status, getattr(result, status) + 1)
                 except (OSError, ValueError, EmbeddingError) as error:
                     result.errors.append(f"{path}: {error}")
                     continue
-                if vector_count and on_embedded is not None:
-                    on_embedded(path)
+                if embedding_seconds is not None and on_embedded is not None:
+                    on_embedded(path, embedding_seconds)
         result.errors.extend(map(str, walk_errors))
         if not walk_errors:
             result.removed = store.remove_missing_files(root, seen)
@@ -69,14 +70,14 @@ def scan(
 
 def _index_file(
     store: IndexStore, embedder: Embedder, path: Path, media_type: str
-) -> tuple[str, int]:
+) -> tuple[str, float | None]:
     configuration = embedder.configuration
     before = path.stat()
     metadata = (before.st_mtime_ns, before.st_size)
     existing = store.get_file(str(path))
     if existing and (existing.mtime_ns, existing.size) == metadata:
         if existing.content[1] == media_type and store.has_document(configuration, existing.content):
-            return "unchanged", 0
+            return "unchanged", None
 
     data = path.read_bytes()
     after = path.stat()
@@ -85,14 +86,16 @@ def _index_file(
     digest = hashlib.sha256(data).hexdigest()
     content = (digest, media_type)
     status = "reused"
-    vector_count = 0
+    embedding_seconds = None
     if not store.has_document(configuration, content):
+        started = perf_counter()
         vectors = _document_vectors(embedder, data, media_type)
+        if vectors:
+            embedding_seconds = perf_counter() - started
         store.put_document(configuration, content, vectors)
-        vector_count = len(vectors)
         status = "embedded"
     store.put_file(IndexedFile(str(path), *metadata, content))
-    return status, vector_count
+    return status, embedding_seconds
 
 
 def _document_vectors(embedder: Embedder, data: bytes, media_type: str) -> list[Vector]:

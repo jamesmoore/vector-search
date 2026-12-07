@@ -39,7 +39,9 @@ def main() -> int:
             if args.command == "scan":
                 result = scan(
                     store, embedder, args.path,
-                    on_embedded=lambda path: print(f"Vectorised {path}", file=sys.stderr, flush=True),
+                    on_embedded=lambda path, seconds: print(
+                        f"Vectorised {path} in {seconds:.3f}s", file=sys.stderr, flush=True,
+                    ),
                 )
                 for error in result.errors:
                     print(error, file=sys.stderr)
