@@ -1,10 +1,10 @@
 # vector-scan
 
 Index local files in SQLite and search them with text using a llama.cpp
-embedding server. The CLI uses only the Python standard library.
+embedding server. The scan and search commands use only the Python standard library. The web UI uses Jinja.
 
 Set `VECTOR_SCAN_URL` to the base URL of a running llama.cpp embedding
-server before running either command. In Docker, use a URL reachable from
+server before running a command. In Docker, use a URL reachable from
 inside the scanner container.
 
 ## Docker
@@ -47,6 +47,67 @@ The URL is the server base URL. The client calls `/v1/embeddings`. The server
 receives file contents and search queries. PNG and JPEG require a llama.cpp
 build and model configuration that accept image input at this endpoint.
 
+## Web search
+
+For a native installation, install the web UI dependency first:
+
+```sh
+python -m pip install -r requirements.txt
+```
+
+The Docker image includes this dependency. Web templates live in
+`vector_scan/templates/`.
+
+Populate the index with `scan`, then start the search UI with the same
+`VECTOR_SCAN_URL`, `VECTOR_SCAN_MODEL`, and `VECTOR_SCAN_DB` as the CLI.
+
+```sh
+python -m vector_scan serve --host 127.0.0.1 --port 8080 --media-root ./documents
+```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The UI shows the top ten
+matches and their cosine scores. An image preview is available when its
+indexed path resolves to an existing image inside an allowed media root.
+Repeat `--media-root` to allow more directories.
+
+In Docker, mount the database volume and the media at the same container
+paths used for the scan:
+
+```sh
+docker run --rm --env VECTOR_SCAN_URL \
+  --publish 127.0.0.1:8080:8080 \
+  --mount "type=volume,src=vector-scan-data,dst=/data,readonly" \
+  --mount "type=bind,src=$PWD/documents,dst=/files,readonly" \
+  vector-scan serve --host 0.0.0.0 --port 8080 --media-root /files
+```
+
+The web UI opens the index read-only and serves image previews from the original
+files. It has no login. Keep it on loopback or restrict access to trusted users
+through your existing network or proxy.
+
+## Web scans
+
+Enable the Scan page by passing one or more `--scan-root` options. The web
+process can save and scan directories within those roots. Use absolute paths
+as seen by the scanner container. Preview roots are configured separately.
+
+```sh
+python -m vector_scan serve --scan-root /images --media-root /images
+```
+
+In Docker, take `,readonly` off the `/data` volume mount from the web search
+example and add `--scan-root /files` to the `serve` command. Source mounts
+can stay read-only. Run one web scan worker per database on a POSIX host or
+in Docker.
+
+The Scan page lets you add or remove directories, queue scans, and see the
+current file, elapsed embedding time, counts, and recent errors. Removing a
+saved directory leaves its indexed files and previous jobs available. On
+restart an unfinished running job is marked interrupted. Queue a new scan to
+reuse already committed embeddings. Queued jobs persist across restarts.
+The two scan management tables are created on startup when scans are enabled.
+Search-only deployments can continue to mount their database read-only.
+
 ## Index behavior
 
 - The scanner handles UTF-8 text files with extensions TXT, MD, RST, LOG, CSV,
@@ -56,6 +117,9 @@ build and model configuration that accept image input at this endpoint.
   new paths use SHA-256 of the bytes to reuse embeddings. Successful traversal
   removes missing paths under the scan root. Cached embeddings remain
   available if the same content is rediscovered.
+- Each completed file is committed before the next embedding request. Search
+  can read the index during a scan, and restarting an interrupted scan can
+  reuse the completed work.
 - A file that fails to update keeps its last indexed contents, if any.
   The scan reports file errors and returns a nonzero exit status.
 - Search uses exact cosine similarity and the best chunk per file. Duplicate

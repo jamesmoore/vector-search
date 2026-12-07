@@ -19,6 +19,17 @@ def main() -> int:
     search_parser = commands.add_parser("search", help="Find files matching a text query")
     search_parser.add_argument("text")
     search_parser.add_argument("--limit", type=int, default=10)
+    serve_parser = commands.add_parser("serve", help="Run the web search UI")
+    serve_parser.add_argument("--host", default="127.0.0.1")
+    serve_parser.add_argument("--port", type=int, default=8080)
+    serve_parser.add_argument(
+        "--media-root", type=Path, action="append", default=[],
+        help="Directory allowed to serve image previews. May be repeated.",
+    )
+    serve_parser.add_argument(
+        "--scan-root", type=Path, action="append", default=[],
+        help="Directory allowed for web-triggered scans. May be repeated.",
+    )
     args = parser.parse_args()
     url = os.environ.get("VECTOR_SCAN_URL", "").strip()
     if not url:
@@ -31,6 +42,17 @@ def main() -> int:
             raise ValueError("VECTOR_SCAN_REQUEST_TIMEOUT must be a positive number of seconds")
         api_key = os.environ.get("VECTOR_SCAN_API_KEY", "")
         embedder = Embedder(url, model, api_key, timeout=timeout)
+        if args.command == "serve":
+            try:
+                from .web import serve
+            except ModuleNotFoundError as error:
+                if error.name != "jinja2":
+                    raise
+                raise ValueError(
+                    "Web UI dependencies are missing. Run python -m pip install -r requirements.txt"
+                ) from error
+            serve(args.host, args.port, database, embedder, args.media_root, args.scan_root)
+            return 0
         with closing(SQLiteStore(database)) as store:
             if args.command == "scan":
                 result = scan(

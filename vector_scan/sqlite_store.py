@@ -33,9 +33,12 @@ CREATE INDEX IF NOT EXISTS files_content ON files (hash, media_type);
 
 
 class SQLiteStore:
-    def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, path: Path, *, read_only: bool = False):
         try:
+            if read_only:
+                self._db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
             self._db = sqlite3.connect(path, timeout=30)
             try:
                 self._db.executescript(SCHEMA)
@@ -76,7 +79,20 @@ class SQLiteStore:
 
     def remove_missing_files(self, root: Path, seen: set[str]) -> int:
         rows = self._db.execute("SELECT path FROM files").fetchall()
-        missing = [(path,) for (path,) in rows if path not in seen and Path(path).is_relative_to(root)]
+        missing = []
+        for (path,) in rows:
+            candidate = Path(path)
+            if path in seen or not candidate.is_relative_to(root):
+                continue
+            try:
+                # Another scan may have indexed a file created after this walk.
+                if candidate.resolve(strict=True) == candidate and candidate.is_file():
+                    continue
+            except (FileNotFoundError, NotADirectoryError, RuntimeError):
+                pass
+            except OSError:
+                continue
+            missing.append((path,))
         self._db.executemany("DELETE FROM files WHERE path = ?", missing)
         return len(missing)
 

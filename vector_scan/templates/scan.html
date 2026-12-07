@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Scan{% endblock %}
+{% block scripts %}{% if available %}<script src="/scan.js" defer></script>{% endif %}{% endblock %}
+
+{% block content %}
+  <h1>Scan directories</h1>
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  {% if available %}
+    <p class="muted">Allowed roots:
+      {% for root in roots %}<code>{{ root }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+    </p>
+    <form action="/scan" method="post">
+      <input type="hidden" name="token" value="{{ token }}">
+      <label class="visually-hidden" for="directory">Absolute directory path</label>
+      <input id="directory" name="path" placeholder="Absolute directory path" required>
+      <button name="action" value="add">Add directory</button>
+    </form>
+    <h2>Saved directories</h2>
+    {% if directories %}
+      <ul class="directories">
+        {% for directory in directories %}
+          <li class="directory">
+            <span>{{ directory["path"] }}</span>
+            <form method="post" action="/scan">
+              <input type="hidden" name="token" value="{{ token }}">
+              <input type="hidden" name="id" value="{{ directory['id'] }}">
+              <button name="action" value="enqueue">Scan</button>
+              <button class="secondary" name="action" value="remove">Remove</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="notice">No directories saved.</p>
+    {% endif %}
+    <h2>Scan history</h2>
+    <div id="scan-jobs">{% include "_jobs.html" %}</div>
+  {% endif %}
+{% endblock %}

@@ -5,6 +5,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 app && useradd --uid 10001 --gid app app \
     && install -d -o app -g app /data
+COPY requirements.txt /app/requirements.txt
+RUN python -m pip install --no-cache-dir -r /app/requirements.txt
 COPY vector_scan/ /app/vector_scan/
 USER app
 STOPSIGNAL SIGINT

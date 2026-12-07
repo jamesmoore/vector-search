@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · Vector Scan</title>
+  <link rel="stylesheet" href="/web.css">
+  {% block scripts %}{% endblock %}
+</head>
+<body>
+  <header>
+    <div class="shell">
+      <a href="/" class="brand">Vector Scan</a>
+      {% if scans_enabled %}
+        <nav aria-label="Main">
+          <a href="/"{% if page == "search" %} aria-current="page"{% endif %}>Search</a>
+          <a href="/scan"{% if page == "scan" %} aria-current="page"{% endif %}>Scan</a>
+        </nav>
+      {% endif %}
+    </div>
+  </header>
+  <main class="shell">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
