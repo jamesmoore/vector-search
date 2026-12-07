@@ -3,30 +3,26 @@
 Index local files in SQLite and search them with text using a llama.cpp
 embedding server. The CLI uses only the Python standard library.
 
+Set `VECTOR_SCAN_URL` to the base URL of a running llama.cpp embedding
+server before running either command. In Docker, use a URL reachable from
+inside the scanner container.
+
 ## Docker
 
 ```sh
 docker build -t vector-scan .
 docker volume create vector-scan-data
-docker volume create vector-scan-models
+export VECTOR_SCAN_URL=https://llamacpp.example.com
 
-docker run --rm \
+docker run --rm --env VECTOR_SCAN_URL \
   --mount "type=bind,src=$PWD/documents,dst=/files,readonly" \
   --mount "type=volume,src=vector-scan-data,dst=/data" \
-  --mount "type=volume,src=vector-scan-models,dst=/models" \
   vector-scan scan --path /files
 
-docker run --rm \
+docker run --rm --env VECTOR_SCAN_URL \
   --mount "type=volume,src=vector-scan-data,dst=/data" \
-  --mount "type=volume,src=vector-scan-models,dst=/models" \
   vector-scan search "a photo of a lighthouse" --limit 5
 ```
-
-The image bundles a CPU build of llama.cpp, pinned to b13004 by default.
-On first local use, llama.cpp downloads the BF16 model and projector from
-Hugging Face. The model volume retains these downloads between runs. With
-`VECTOR_SCAN_URL` set, the CLI uses that endpoint and does not start a child
-process or download models.
 
 Keep the input mount at the same container path across scans. Results report
 absolute paths as seen by the scanner.
@@ -37,25 +33,14 @@ Run locally from this directory with Python 3.10+ using
 
 | Environment variable | Default |
 | --- | --- |
-| `VECTOR_SCAN_URL` | Unset, so the CLI starts a local server |
-| `VECTOR_SCAN_PORT` | `9931` for managed local mode, overridden by `--port` |
-| `VECTOR_SCAN_STARTUP_TIMEOUT` | `600` seconds for download and startup |
-| `VECTOR_SCAN_REQUEST_TIMEOUT` | HTTP timeout in seconds per embedding request, `300` in managed local mode and `60` with an explicit URL |
+| `VECTOR_SCAN_URL` | Required |
+| `VECTOR_SCAN_REQUEST_TIMEOUT` | `60` seconds per embedding request |
 | `VECTOR_SCAN_MODEL` | `embeddinggemma-2` |
 | `VECTOR_SCAN_API_KEY` | Unset |
 | `VECTOR_SCAN_DB` | `./vector-scan.sqlite3` locally, `/data/index.sqlite3` in Docker |
 
-For native local mode, install `llama-server` or `llama` on your PATH. If the
-default port is occupied, use a different one:
-
-```sh
-python -m vector_scan search "a photo of a lighthouse" --port 9940
-```
-
-To use an already running instance, set `VECTOR_SCAN_URL` to its URL.
-The CLI stops only the server it starts. The managed server uses
-EmbeddingGemma 2 BF16 with mean pooling. Use the same model alias and a
-compatible embedding configuration when sharing an index with a remote scanner.
+Use the same model alias and a compatible embedding configuration when
+sharing an index across servers.
 
 Pass overrides to Docker with `--env NAME` after exporting them in your shell.
 The URL is the server base URL. The client calls `/v1/embeddings`. The server

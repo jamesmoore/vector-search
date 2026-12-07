@@ -2,12 +2,11 @@ import argparse
 import math
 import os
 import sys
-from contextlib import closing, nullcontext
+from contextlib import closing
 from pathlib import Path
 
 from .embedding import Embedder, EmbeddingError
 from .index import scan, search
-from .local_server import local_server
 from .sqlite_store import SQLiteStore
 from .storage import StorageError
 
@@ -20,22 +19,19 @@ def main() -> int:
     search_parser = commands.add_parser("search", help="Find files matching a text query")
     search_parser.add_argument("text")
     search_parser.add_argument("--limit", type=int, default=10)
-    for command in (scan_parser, search_parser):
-        command.add_argument(
-            "--port", type=int, help="Port for managed local llama.cpp (default: 9931)"
-        )
     args = parser.parse_args()
-    url = os.environ.get("VECTOR_SCAN_URL")
+    url = os.environ.get("VECTOR_SCAN_URL", "").strip()
+    if not url:
+        parser.error("set VECTOR_SCAN_URL to the base URL of a running llama.cpp server")
     model = os.environ.get("VECTOR_SCAN_MODEL", "embeddinggemma-2")
     database = Path(os.environ.get("VECTOR_SCAN_DB", "vector-scan.sqlite3"))
     try:
-        timeout = float(os.environ.get("VECTOR_SCAN_REQUEST_TIMEOUT", "60" if url else "300"))
+        timeout = float(os.environ.get("VECTOR_SCAN_REQUEST_TIMEOUT", "60"))
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("VECTOR_SCAN_REQUEST_TIMEOUT must be a positive number of seconds")
-        server = nullcontext(url) if url else _local_server(args.port, model)
-        with server as endpoint, closing(SQLiteStore(database)) as store:
-            api_key = os.environ.get("VECTOR_SCAN_API_KEY", "") if url else ""
-            embedder = Embedder(endpoint, model, api_key, timeout=timeout)
+        api_key = os.environ.get("VECTOR_SCAN_API_KEY", "")
+        embedder = Embedder(url, model, api_key, timeout=timeout)
+        with closing(SQLiteStore(database)) as store:
             if args.command == "scan":
                 result = scan(
                     store, embedder, args.path,
@@ -62,17 +58,6 @@ def main() -> int:
     except (OSError, StorageError, ValueError, EmbeddingError) as error:
         print(f"vector-scan: {error}", file=sys.stderr)
         return 1
-
-
-def _local_server(port: int | None, model: str):
-    if port is None:
-        port = int(os.environ.get("VECTOR_SCAN_PORT", "9931"))
-    if not 1 <= port <= 65535:
-        raise ValueError("Local llama.cpp port must be between 1 and 65535")
-    timeout = float(os.environ.get("VECTOR_SCAN_STARTUP_TIMEOUT", "600"))
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("VECTOR_SCAN_STARTUP_TIMEOUT must be a positive number of seconds")
-    return local_server(port, model, timeout)
 
 
 if __name__ == "__main__":
