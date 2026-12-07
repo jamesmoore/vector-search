@@ -9,7 +9,6 @@ from .embedding import Embedder, EmbeddingError
 from .index import scan, search
 from .sqlite_store import SQLiteStore
 from .storage import StorageError
-from .web import serve
 
 
 def main() -> int:
@@ -44,6 +43,14 @@ def main() -> int:
         api_key = os.environ.get("VECTOR_SCAN_API_KEY", "")
         embedder = Embedder(url, model, api_key, timeout=timeout)
         if args.command == "serve":
+            try:
+                from .web import serve
+            except ModuleNotFoundError as error:
+                if error.name != "jinja2":
+                    raise
+                raise ValueError(
+                    "Web UI dependencies are missing. Run python -m pip install -r requirements.txt"
+                ) from error
             serve(args.host, args.port, database, embedder, args.media_root, args.scan_root)
             return 0
         with closing(SQLiteStore(database)) as store:

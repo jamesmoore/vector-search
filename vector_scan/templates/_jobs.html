@@ -1,0 +1,27 @@
+{% if jobs %}
+  {% set active = jobs|selectattr("status", "in", ["queued", "running"])|list %}
+  <ol class="jobs"{% if active %} data-active{% endif %}>
+    {% for job in jobs %}
+      <li class="job">
+        <div class="job-heading">
+          <strong>{{ job.directory }}</strong>
+          <span class="score">{{ job.status|capitalize }}</span>
+        </div>
+        <p class="muted">
+          {{ job.timestamp }} UTC{% if job.latest_seconds is not none %} · Last embedding {{ "%.3f"|format(job.latest_seconds) }}s{% endif %}
+        </p>
+        <p>{{ job.embedded }} vectorised · {{ job.reused }} reused · {{ job.unchanged }} unchanged ·
+           {{ job.removed }} removed · {{ job.error_count }} errors</p>
+        {% if job.current_file %}<p>Current file: <code>{{ job.current_file }}</code></p>{% endif %}
+        {% if job.errors %}
+          <details>
+            <summary>Recent errors</summary>
+            <ul>{% for error in job.errors %}<li>{{ error }}</li>{% endfor %}</ul>
+          </details>
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ol>
+{% else %}
+  <p class="notice">No scans yet.</p>
+{% endif %}

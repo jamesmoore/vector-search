@@ -5,12 +5,13 @@ import secrets
 import shutil
 import sys
 from contextlib import closing, nullcontext
-from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from os import fstat
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from .embedding import Embedder, EmbeddingError
 from .index import IMAGE_TYPES, Match, search
@@ -37,6 +38,13 @@ class SearchServer(ThreadingHTTPServer):
         self.scan_token = secrets.token_urlsafe()
         self.scan_script = Path(__file__).with_name("scan.js").read_bytes() if jobs else b""
         self.preview_key = secrets.token_bytes(32)
+        self.templates = Environment(
+            loader=FileSystemLoader(Path(__file__).with_name("templates")),
+            autoescape=select_autoescape(("html",)),
+            undefined=StrictUndefined,
+            trim_blocks=True,
+            lstrip_blocks=True,
+        )
         self.stylesheet = Path(__file__).with_name("web.css").read_bytes()
         if jobs is None:
             with closing(SQLiteStore(self.database, read_only=True)) as store, store.transaction():
@@ -89,7 +97,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             self._scan_page()
         elif self.server.jobs and path == "/scan/jobs":
             try:
-                self._bytes(HTTPStatus.OK, "text/html; charset=utf-8", self._job_list().encode())
+                self._render("_jobs.html", jobs=self._job_list())
             except StorageError:
                 self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
         elif self.server.jobs and path == "/scan.js":
@@ -189,48 +197,23 @@ class SearchHandler(BaseHTTPRequestHandler):
         self, query: str = "", matches: list[Match] | None = None,
         *, error: str = "", status: HTTPStatus = HTTPStatus.OK,
     ) -> None:
-        results = ""
-        if error:
-            results = f'<p class="notice error" role="alert">{escape(error)}</p>'
-        elif matches:
-            items = []
+        results = None
+        if matches is not None:
+            results = []
             for match in matches:
                 path = Path(match.path)
                 is_image = path.suffix.lower() in IMAGE_TYPES
-                preview = self.server.preview_url(match.path) if is_image else None
-                if preview:
-                    thumbnail = (
-                        f'<a class="thumb" href="{escape(preview)}" target="_blank" '
-                        f'rel="noopener" aria-label="Open {escape(path.name)}">'
-                        f'<img loading="lazy" alt="" src="{escape(preview)}"></a>'
-                    )
-                elif is_image:
-                    thumbnail = '<span class="thumb unavailable" aria-hidden="true">No preview</span>'
-                else:
-                    thumbnail = '<span class="thumb" aria-hidden="true"><span class="document"></span></span>'
-                items.append(f'''
-<li class="result">
-  {thumbnail}
-  <div class="file"><h3>{escape(path.name)}</h3><p>{escape(str(path.parent))}</p></div>
-  <span class="score" aria-label="Cosine similarity {match.score:.4f}">{match.score:.4f}</span>
-</li>''')
-            noun = "result" if len(matches) == 1 else "results"
-            results = f'''
-<section aria-labelledby="results-title">
-  <div class="results-heading"><h2 id="results-title">{len(matches)} {noun}</h2><span>Cosine similarity</span></div>
-  <ol class="results">{"".join(items)}</ol>
-</section>'''
-        elif matches is not None:
-            results = '<p class="notice" role="status">No files are indexed for this model.</p>'
-
-        self._html("Search", f'''<h1>Search your files</h1>
-  <form action="/search" method="post" role="search">
-    <label class="visually-hidden" for="q">Describe what you’re looking for</label>
-    <input id="q" name="q" type="search" value="{escape(query)}" maxlength="{MAX_QUERY_LENGTH}"
-           placeholder="Try “a lighthouse at dusk”" required autofocus>
-    <button type="submit">Search</button>
-  </form>
-  {results}''', status)
+                results.append({
+                    "name": path.name,
+                    "directory": str(path.parent),
+                    "score": match.score,
+                    "is_image": is_image,
+                    "preview": self.server.preview_url(match.path) if is_image else None,
+                })
+        self._render(
+            "search.html", status, page="search", query=query, results=results, error=error,
+            max_query_length=MAX_QUERY_LENGTH,
+        )
 
     def _scan_action(self, form: dict[str, list[str]]) -> None:
         token = form.get("token", [""])[0]
@@ -264,87 +247,28 @@ class SearchHandler(BaseHTTPRequestHandler):
             directories = jobs.directories()
             recent = self._job_list()
         except StorageError:
-            self._html("Scan", '<h1>Scan directories</h1><p class="notice error">The scan queue is unavailable.</p>',
-                       HTTPStatus.SERVICE_UNAVAILABLE)
+            self._render(
+                "scan.html", HTTPStatus.SERVICE_UNAVAILABLE, page="scan",
+                error="The scan queue is unavailable.", available=False,
+            )
             return
-        roots = ", ".join(f"<code>{escape(str(root))}</code>" for root in jobs.roots)
-        token = f'<input type="hidden" name="token" value="{self.server.scan_token}">'
-        items = []
-        for directory in directories:
-            items.append(f'''
-<li class="directory"><span>{escape(directory["path"])}</span>
-  <form method="post" action="/scan">{token}
-    <input type="hidden" name="id" value="{directory["id"]}">
-    <button name="action" value="enqueue">Scan</button>
-    <button class="secondary" name="action" value="remove">Remove</button>
-  </form>
-</li>''')
-        saved = '<ul class="directories">' + "".join(items) + '</ul>' if items else (
-            '<p class="notice">No directories saved.</p>'
+        self._render(
+            "scan.html", status, page="scan", available=True, error=error,
+            roots=jobs.roots, token=self.server.scan_token, directories=directories, jobs=recent,
         )
-        notice = f'<p class="notice error" role="alert">{escape(error)}</p>' if error else ""
-        self._html("Scan", f'''
-<h1>Scan directories</h1>
-{notice}
-<p class="muted">Allowed roots: {roots}</p>
-<form action="/scan" method="post">{token}
-  <label class="visually-hidden" for="directory">Absolute directory path</label>
-  <input id="directory" name="path" placeholder="Absolute directory path" required>
-  <button name="action" value="add">Add directory</button>
-</form>
-<h2>Saved directories</h2>
-{saved}
-<h2>Scan history</h2>
-<div id="scan-jobs">{recent}</div>
-''', status, script='<script src="/scan.js" defer></script>')
 
-    def _job_list(self) -> str:
-        rows = self.server.jobs.recent()
-        if not rows:
-            return '<p class="notice">No scans yet.</p>'
-        items = []
-        active = False
-        for job in rows:
-            active |= job["status"] in ("queued", "running")
-            current = job["current_file"]
-            seconds = job["latest_seconds"]
-            errors = json.loads(job["errors"])
-            details = "".join(f"<li>{escape(error)}</li>" for error in errors)
-            timing = f' · Last embedding {seconds:.3f}s' if seconds is not None else ""
-            timestamp = job["finished_at"] or job["started_at"] or job["queued_at"]
-            items.append(f'''
-<li class="job">
-  <div class="job-heading"><strong>{escape(job["directory"])}</strong>
-  <span class="score">{escape(job["status"].capitalize())}</span></div>
-  <p class="muted">{escape(timestamp)} UTC{timing}</p>
-  <p>{job["embedded"]} vectorised · {job["reused"]} reused · {job["unchanged"]} unchanged ·
-     {job["removed"]} removed · {job["error_count"]} errors</p>
-  {f'<p>Current file: <code>{escape(current)}</code></p>' if current else ''}
-  {f'<details><summary>Recent errors</summary><ul>{details}</ul></details>' if details else ''}
-</li>''')
-        marker = ' data-active' if active else ""
-        return f'<ol class="jobs"{marker}>{"".join(items)}</ol>'
+    def _job_list(self) -> list[dict]:
+        return [
+            dict(row, errors=json.loads(row["errors"]),
+                 timestamp=row["finished_at"] or row["started_at"] or row["queued_at"])
+            for row in self.server.jobs.recent()
+        ]
 
-    def _html(self, title: str, content: str, status: HTTPStatus, *, script: str = "") -> None:
-        nav = ""
-        if self.server.jobs:
-            search_current = ' aria-current="page"' if title == "Search" else ""
-            scan_current = ' aria-current="page"' if title == "Scan" else ""
-            nav = f'<nav aria-label="Main"><a href="/"{search_current}>Search</a><a href="/scan"{scan_current}>Scan</a></nav>'
-        self._bytes(status, "text/html; charset=utf-8", f'''<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · Vector Scan</title>
-<link rel="stylesheet" href="/web.css">
-{script}
-</head>
-<body>
-<header><div class="shell"><a href="/" class="brand">Vector Scan</a>{nav}</div></header>
-<main class="shell">{content}</main>
-</body>
-</html>'''.encode())
+    def _render(self, template: str, status: HTTPStatus = HTTPStatus.OK, **context) -> None:
+        html = self.server.templates.get_template(template).render(
+            scans_enabled=self.server.jobs is not None, **context,
+        )
+        self._bytes(status, "text/html; charset=utf-8", html.encode())
 
 
 def serve(

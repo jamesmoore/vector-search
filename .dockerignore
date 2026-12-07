@@ -4,3 +4,6 @@
 !vector_scan/*.py
 !vector_scan/web.css
 !vector_scan/scan.js
+!requirements.txt
+!vector_scan/templates/
+!vector_scan/templates/*.html

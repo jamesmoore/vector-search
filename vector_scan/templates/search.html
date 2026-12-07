@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}Search{% endblock %}
+
+{% block content %}
+  <h1>Search your files</h1>
+  <form action="/search" method="post" role="search">
+    <label class="visually-hidden" for="q">Describe what you’re looking for</label>
+    <input id="q" name="q" type="search" value="{{ query }}" maxlength="{{ max_query_length }}"
+           placeholder="Try “a lighthouse at dusk”" required autofocus>
+    <button type="submit">Search</button>
+  </form>
+  {% if error %}
+    <p class="notice error" role="alert">{{ error }}</p>
+  {% elif results %}
+    <section aria-labelledby="results-title">
+      <div class="results-heading">
+        <h2 id="results-title">{{ results|length }} {{ 'result' if results|length == 1 else 'results' }}</h2>
+        <span>Cosine similarity</span>
+      </div>
+      <ol class="results">
+        {% for result in results %}
+          <li class="result">
+            {% if result.preview %}
+              <a class="thumb" href="{{ result.preview }}" target="_blank" rel="noopener" aria-label="Open {{ result.name }}">
+                <img loading="lazy" alt="" src="{{ result.preview }}">
+              </a>
+            {% elif result.is_image %}
+              <span class="thumb unavailable" aria-hidden="true">No preview</span>
+            {% else %}
+              <span class="thumb" aria-hidden="true"><span class="document"></span></span>
+            {% endif %}
+            <div class="file"><h3>{{ result.name }}</h3><p>{{ result.directory }}</p></div>
+            {% set score = "%.4f"|format(result.score) %}
+            <span class="score" aria-label="Cosine similarity {{ score }}">{{ score }}</span>
+          </li>
+        {% endfor %}
+      </ol>
+    </section>
+  {% elif results is not none %}
+    <p class="notice" role="status">No files are indexed for this model.</p>
+  {% endif %}
+{% endblock %}

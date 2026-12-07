@@ -1,7 +1,7 @@
 # vector-scan
 
 Index local files in SQLite and search them with text using a llama.cpp
-embedding server. The CLI uses only the Python standard library.
+embedding server. The scan and search commands use only the Python standard library. The web UI uses Jinja.
 
 Set `VECTOR_SCAN_URL` to the base URL of a running llama.cpp embedding
 server before running a command. In Docker, use a URL reachable from
@@ -48,6 +48,15 @@ receives file contents and search queries. PNG and JPEG require a llama.cpp
 build and model configuration that accept image input at this endpoint.
 
 ## Web search
+
+For a native installation, install the web UI dependency first:
+
+```sh
+python -m pip install -r requirements.txt
+```
+
+The Docker image includes this dependency. Web templates live in
+`vector_scan/templates/`.
 
 Populate the index with `scan`, then start the search UI with the same
 `VECTOR_SCAN_URL`, `VECTOR_SCAN_MODEL`, and `VECTOR_SCAN_DB` as the CLI.
