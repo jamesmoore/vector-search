@@ -3,7 +3,6 @@
 {% block title %}Search{% endblock %}
 
 {% block content %}
-  <h1>Search your files</h1>
   <form action="/search" method="post" role="search">
     <label class="visually-hidden" for="q">Describe what you’re looking for</label>
     <input id="q" name="q" type="search" value="{{ query }}" maxlength="{{ max_query_length }}"
