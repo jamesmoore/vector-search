@@ -10,7 +10,7 @@ from .embedding import Embedder, EmbeddingError
 from .storage import IndexedFile, IndexStore, Vector
 
 TEXT_EXTENSIONS = {".txt", ".md", ".rst", ".log", ".csv", ".tsv", ".json", ".yaml", ".yml"}
-IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif"}
 CHUNK_SIZE = 1200
 CHUNK_OVERLAP = 160
 

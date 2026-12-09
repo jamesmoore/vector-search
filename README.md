@@ -45,8 +45,10 @@ sharing an index across servers.
 
 Pass overrides to Docker with `--env NAME` after exporting them in your shell.
 The URL is the server base URL. The client calls `/v1/embeddings`. The server
-receives file contents and search queries. PNG and JPEG require a llama.cpp
+receives file contents and search queries. PNG, JPEG, and GIF require a llama.cpp
 build and model configuration that accept image input at this endpoint.
+Animated GIFs are sent as images, so llama.cpp's image decoder embeds the
+first frame. Browser previews can still show the animation.
 
 ## Web search
 
@@ -124,7 +126,7 @@ Search-only deployments can use `--read-only` with a read-only database mount.
 ## Index behavior
 
 - The scanner handles UTF-8 text files with extensions TXT, MD, RST, LOG, CSV,
-  TSV, JSON, YAML and YML, plus PNG, JPG and JPEG. It skips symlinks inside the
+  TSV, JSON, YAML and YML, plus PNG, JPG, JPEG and GIF. It skips symlinks inside the
   scan root. Blank text files have no searchable chunks.
 - Unchanged paths use size and nanosecond mtime as a fast check. Changed and
   new paths use SHA-256 of the bytes to reuse embeddings. Successful traversal
