@@ -56,3 +56,9 @@ button.secondary { background: #fff; color: var(--accent); border-color: var(--l
 button.secondary:hover { background: #edf2e9; }
 .job p { margin: .3rem 0; font-size: .875rem; }
 .job details { font-size: .875rem; margin-top: .45rem; }
+.endpoint-selection { display: block; }
+.endpoint-selection fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+.endpoint-selection legend { font-size: 1.15rem; font-weight: 700; margin-bottom: .65rem; }
+.endpoint-selection .directories { margin-bottom: .75rem; }
+.endpoint-option { display: flex; align-items: baseline; gap: .5rem; min-width: 0; }
+.endpoint-option input { flex: none; accent-color: var(--accent); margin: 0; }

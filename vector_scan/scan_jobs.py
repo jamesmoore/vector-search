@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Event, Thread
@@ -44,9 +45,12 @@ class ScanInterrupted(Exception):
 
 
 class ScanJobs:
-    def __init__(self, database: Path, embedder: Embedder, roots: list[Path]):
+    def __init__(
+        self, database: Path, embedder: Embedder, roots: list[Path],
+        *, get_embedder: Callable[[], Embedder] | None = None,
+    ):
         self.database = database.resolve()
-        self.embedder = embedder
+        self.get_embedder = get_embedder if get_embedder is not None else lambda: embedder
         self.roots = tuple(root.resolve(strict=True) for root in roots)
         for root in self.roots:
             if not root.is_dir():
@@ -195,7 +199,7 @@ class ScanJobs:
         try:
             path = self._directory(directory)
             with closing(SQLiteStore(self.database)) as store:
-                result = scan(store, self.embedder, path, on_started=started, on_progress=progress)
+                result = scan(store, self.get_embedder(), path, on_started=started, on_progress=progress)
         except ScanInterrupted:
             self._finish(job_id, "interrupted")
         except Exception as error:

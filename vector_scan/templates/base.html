@@ -11,10 +11,15 @@
   <header>
     <div class="shell">
       <a href="/" class="brand">Vector Scan</a>
-      {% if scans_enabled %}
+      {% if scans_enabled or endpoints_enabled %}
         <nav aria-label="Main">
           <a href="/"{% if page == "search" %} aria-current="page"{% endif %}>Search</a>
-          <a href="/scan"{% if page == "scan" %} aria-current="page"{% endif %}>Scan</a>
+          {% if scans_enabled %}
+            <a href="/scan"{% if page == "scan" %} aria-current="page"{% endif %}>Scan</a>
+          {% endif %}
+          {% if endpoints_enabled %}
+            <a href="/endpoints"{% if page == "endpoints" %} aria-current="page"{% endif %}>Endpoints</a>
+          {% endif %}
         </nav>
       {% endif %}
     </div>

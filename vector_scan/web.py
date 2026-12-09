@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from .embedding import Embedder, EmbeddingError
+from .endpoints import EndpointSettings, NoEndpointError
 from .index import IMAGE_TYPES, Match, search
 from .scan_jobs import ScanJobs
 from .sqlite_store import SQLiteStore
@@ -27,6 +28,7 @@ RESULT_LIMIT = 10
 class SearchServer(ThreadingHTTPServer):
     def __init__(
         self, host: str, port: int, database: Path, embedder: Embedder, media_roots: list[Path], jobs: ScanJobs | None = None,
+        endpoints: EndpointSettings | None = None,
     ):
         self.database = database.resolve()
         self.embedder = embedder
@@ -35,7 +37,8 @@ class SearchServer(ThreadingHTTPServer):
             if not root.is_dir():
                 raise ValueError(f"Media root is not a directory: {root}")
         self.jobs = jobs
-        self.scan_token = secrets.token_urlsafe()
+        self.endpoints = endpoints
+        self.form_token = secrets.token_urlsafe()
         self.scan_script = Path(__file__).with_name("scan.js").read_bytes() if jobs else b""
         self.preview_key = secrets.token_bytes(32)
         self.templates = Environment(
@@ -52,6 +55,9 @@ class SearchServer(ThreadingHTTPServer):
                 next(iter(store.files()), None)
                 next(iter(store.live_vectors(embedder.configuration)), None)
         super().__init__((host, port), SearchHandler)
+
+    def active_embedder(self) -> Embedder:
+        return self.endpoints.embedder() if self.endpoints else self.embedder
 
     def image_path(self, raw_path: str) -> Path | None:
         try:
@@ -93,6 +99,8 @@ class SearchHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             self._page()
+        elif self.server.endpoints and path == "/endpoints":
+            self._endpoints_page()
         elif self.server.jobs and path == "/scan":
             self._scan_page()
         elif self.server.jobs and path == "/scan/jobs":
@@ -110,16 +118,27 @@ class SearchHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
-        if self.path != "/search" and not (self.server.jobs and self.path == "/scan"):
+        if not (
+            self.path == "/search"
+            or (self.server.jobs and self.path == "/scan")
+            or (self.server.endpoints and self.path == "/endpoints")
+        ):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         form = self._form()
         if form is None:
             return
+        if self.path == "/search":
+            self._search(form.get("q", [""])[0].strip())
+            return
+        token = form.get("token", [""])[0]
+        if not token.isascii() or not hmac.compare_digest(token, self.server.form_token):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
         if self.path == "/scan":
             self._scan_action(form)
-            return
-        self._search(form.get("q", [""])[0].strip())
+        else:
+            self._endpoint_action(form)
 
     def _form(self) -> dict[str, list[str]] | None:
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
@@ -145,7 +164,9 @@ class SearchHandler(BaseHTTPRequestHandler):
             return
         try:
             with closing(SQLiteStore(self.server.database, read_only=True)) as store:
-                matches = search(store, self.server.embedder, query, RESULT_LIMIT)
+                matches = search(store, self.server.active_embedder(), query, RESULT_LIMIT)
+        except NoEndpointError as error:
+            self._page(query, error=str(error), status=HTTPStatus.SERVICE_UNAVAILABLE)
         except EmbeddingError:
             self.log_error("Embedding request failed")
             self._page(query, error="The embedding server couldn’t complete this search.",
@@ -216,30 +237,65 @@ class SearchHandler(BaseHTTPRequestHandler):
         )
 
     def _scan_action(self, form: dict[str, list[str]]) -> None:
-        token = form.get("token", [""])[0]
-        if not token.isascii() or not hmac.compare_digest(token, self.server.scan_token):
-            self.send_error(HTTPStatus.FORBIDDEN)
-            return
         jobs = self.server.jobs
         action = form.get("action", [""])[0]
         try:
             if action == "add":
                 jobs.add(form.get("path", [""])[0].strip())
             elif action == "enqueue":
+                self.server.active_embedder()
                 jobs.enqueue(int(form.get("id", ["0"])[0]))
             elif action == "remove":
                 jobs.remove(int(form.get("id", ["0"])[0]))
             else:
                 raise ValueError("Choose a scan action.")
-        except ValueError as error:
+        except (ValueError, NoEndpointError) as error:
             self._scan_page(str(error), HTTPStatus.BAD_REQUEST)
             return
         except StorageError:
             self._scan_page("Could not update the scan queue.", HTTPStatus.SERVICE_UNAVAILABLE)
             return
+        self._redirect("/scan")
+
+    def _redirect(self, path: str) -> None:
         self.send_response(HTTPStatus.SEE_OTHER)
-        self.send_header("Location", "/scan")
+        self.send_header("Location", path)
         self.end_headers()
+
+    def _endpoint_action(self, form: dict[str, list[str]]) -> None:
+        endpoints = self.server.endpoints
+        action = form.get("action", [""])[0]
+        try:
+            if action == "add":
+                endpoints.add(form.get("url", [""])[0])
+            elif action == "select":
+                endpoints.select(int(form.get("endpoint_id", [""])[0]))
+            elif action.startswith("delete:"):
+                endpoints.delete(int(action.removeprefix("delete:")))
+            else:
+                raise ValueError("Choose an endpoint action.")
+        except ValueError as error:
+            self._endpoints_page(str(error), HTTPStatus.BAD_REQUEST)
+            return
+        except StorageError:
+            self._endpoints_page("Could not update the saved endpoints.", HTTPStatus.SERVICE_UNAVAILABLE)
+            return
+        self._redirect("/endpoints")
+
+    def _endpoints_page(self, error: str = "", status: HTTPStatus = HTTPStatus.OK) -> None:
+        try:
+            entries = self.server.endpoints.saved()
+        except StorageError:
+            self._render(
+                "endpoints.html", HTTPStatus.SERVICE_UNAVAILABLE, page="endpoints",
+                available=False, error="Could not load the saved endpoints.",
+            )
+            return
+        self._render(
+            "endpoints.html", status, page="endpoints", available=True, error=error,
+            entries=entries, active_id=next((row["id"] for row in entries if row["active"]), 0),
+            default_configured=bool(self.server.embedder.url), token=self.server.form_token,
+        )
 
     def _scan_page(self, error: str = "", status: HTTPStatus = HTTPStatus.OK) -> None:
         jobs = self.server.jobs
@@ -254,7 +310,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             return
         self._render(
             "scan.html", status, page="scan", available=True, error=error,
-            roots=jobs.roots, token=self.server.scan_token, directories=directories, jobs=recent,
+            roots=jobs.roots, token=self.server.form_token, directories=directories, jobs=recent,
         )
 
     def _job_list(self) -> list[dict]:
@@ -266,19 +322,24 @@ class SearchHandler(BaseHTTPRequestHandler):
 
     def _render(self, template: str, status: HTTPStatus = HTTPStatus.OK, **context) -> None:
         html = self.server.templates.get_template(template).render(
-            scans_enabled=self.server.jobs is not None, **context,
+            scans_enabled=self.server.jobs is not None,
+            endpoints_enabled=self.server.endpoints is not None, **context,
         )
         self._bytes(status, "text/html; charset=utf-8", html.encode())
 
 
 def serve(
     host: str, port: int, database: Path, embedder: Embedder, media_roots: list[Path],
-    scan_roots: list[Path],
+    scan_roots: list[Path], *, read_only: bool = False,
 ) -> None:
     if not 1 <= port <= 65535:
         raise ValueError("Web port must be between 1 and 65535")
-    jobs = ScanJobs(database, embedder, scan_roots) if scan_roots else None
+    endpoints = None if read_only else EndpointSettings(database, embedder)
+    jobs = (
+        ScanJobs(database, embedder, scan_roots, get_embedder=endpoints.embedder)
+        if scan_roots and endpoints is not None else None
+    )
     worker = jobs.running() if jobs else nullcontext()
-    with SearchServer(host, port, database, embedder, media_roots, jobs) as server, worker:
+    with SearchServer(host, port, database, embedder, media_roots, jobs, endpoints) as server, worker:
         print(f"Vector Scan is serving at http://{host}:{port}", file=sys.stderr, flush=True)
         server.serve_forever()

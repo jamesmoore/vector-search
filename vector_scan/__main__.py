@@ -30,9 +30,15 @@ def main() -> int:
         "--scan-root", type=Path, action="append", default=[],
         help="Directory allowed for web-triggered scans. May be repeated.",
     )
+    serve_parser.add_argument(
+        "--read-only", action="store_true",
+        help="Disable endpoint management and open the index read-only",
+    )
     args = parser.parse_args()
     url = os.environ.get("VECTOR_SCAN_URL", "").strip()
-    if not url:
+    if args.command == "serve" and args.read_only and args.scan_root:
+        parser.error("--read-only cannot be used with --scan-root")
+    if not url and (args.command != "serve" or args.read_only):
         parser.error("set VECTOR_SCAN_URL to the base URL of a running llama.cpp server")
     model = os.environ.get("VECTOR_SCAN_MODEL", "embeddinggemma-2")
     database = Path(os.environ.get("VECTOR_SCAN_DB", "vector-scan.sqlite3"))
@@ -51,7 +57,10 @@ def main() -> int:
                 raise ValueError(
                     "Web UI dependencies are missing. Run python -m pip install -r requirements.txt"
                 ) from error
-            serve(args.host, args.port, database, embedder, args.media_root, args.scan_root)
+            serve(
+                args.host, args.port, database, embedder, args.media_root, args.scan_root,
+                read_only=args.read_only,
+            )
             return 0
         with closing(SQLiteStore(database)) as store:
             if args.command == "scan":

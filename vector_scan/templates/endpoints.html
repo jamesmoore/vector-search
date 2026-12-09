@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Endpoints{% endblock %}
+
+{% block content %}
+  <h1>llama.cpp endpoints</h1>
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  {% if available %}
+    <form action="/endpoints" method="post">
+      <input type="hidden" name="token" value="{{ token }}">
+      <label class="visually-hidden" for="endpoint-url">Server base URL</label>
+      <input id="endpoint-url" name="url" type="url" placeholder="http://llama-server:9931" required>
+      <button name="action" value="add">Add URL</button>
+    </form>
+    <form class="endpoint-selection" method="post" action="/endpoints">
+      <input type="hidden" name="token" value="{{ token }}">
+      <fieldset>
+        <legend>Active endpoint</legend>
+        <ul class="directories">
+          <li class="directory">
+            <label class="endpoint-option">
+              <input type="radio" name="endpoint_id" value="0"{% if not active_id %} checked{% endif %}>
+              {% if default_configured %}Deployment default (VECTOR_SCAN_URL){% else %}None{% endif %}
+            </label>
+          </li>
+          {% for entry in entries %}
+            <li class="directory">
+              <label class="endpoint-option">
+                <input type="radio" name="endpoint_id" value="{{ entry['id'] }}"{% if entry['id'] == active_id %} checked{% endif %}>
+                <span>{{ entry['url'] }}</span>
+              </label>
+              <button class="secondary" name="action" value="delete:{{ entry['id'] }}">Delete</button>
+            </li>
+          {% endfor %}
+        </ul>
+      </fieldset>
+      <button name="action" value="select">Set active endpoint</button>
+    </form>
+  {% endif %}
+{% endblock %}
