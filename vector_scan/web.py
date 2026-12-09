@@ -22,7 +22,9 @@ from .storage import StorageError
 
 MAX_QUERY_LENGTH = 1000
 MAX_FORM_BYTES = 16_384
-RESULT_LIMIT = 10
+MAX_FILENAME_FILTER_LENGTH = 255
+RESULT_LIMITS = ("10", "50", "100")
+DEFAULT_RESULT_LIMIT = RESULT_LIMITS[0]
 
 
 class SearchServer(ThreadingHTTPServer):
@@ -129,7 +131,11 @@ class SearchHandler(BaseHTTPRequestHandler):
         if form is None:
             return
         if self.path == "/search":
-            self._search(form.get("q", [""])[0].strip())
+            self._search(
+                form.get("q", [""])[0].strip(),
+                form.get("filename", [""])[0].strip(),
+                form.get("limit", [DEFAULT_RESULT_LIMIT])[0],
+            )
             return
         token = form.get("token", [""])[0]
         if not token.isascii() or not hmac.compare_digest(token, self.server.form_token):
@@ -157,26 +163,41 @@ class SearchHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.BAD_REQUEST)
             return
 
-    def _search(self, query: str) -> None:
+    def _search(self, query: str, filename_filter: str, limit: str) -> None:
+        options = {
+            "filename_filter": filename_filter[:MAX_FILENAME_FILTER_LENGTH],
+            "limit": limit if limit in RESULT_LIMITS else DEFAULT_RESULT_LIMIT,
+        }
         if not 0 < len(query) <= MAX_QUERY_LENGTH:
-            self._page(query[:MAX_QUERY_LENGTH], error=f"Enter between 1 and {MAX_QUERY_LENGTH} characters.",
-                       status=HTTPStatus.BAD_REQUEST)
+            self._page(
+                query[:MAX_QUERY_LENGTH], error=f"Enter between 1 and {MAX_QUERY_LENGTH} characters.",
+                status=HTTPStatus.BAD_REQUEST, **options,
+            )
+            return
+        if len(filename_filter) > MAX_FILENAME_FILTER_LENGTH or limit not in RESULT_LIMITS:
+            self._page(
+                query, error=f"Use at most {MAX_FILENAME_FILTER_LENGTH} filename characters and select 10, 50, or 100 results.",
+                status=HTTPStatus.BAD_REQUEST, **options,
+            )
             return
         try:
             with closing(SQLiteStore(self.server.database, read_only=True)) as store:
-                matches = search(store, self.server.active_embedder(), query, RESULT_LIMIT)
+                matches = search(
+                    store, self.server.active_embedder(), query, int(limit),
+                    filename_filter=filename_filter,
+                )
         except NoEndpointError as error:
-            self._page(query, error=str(error), status=HTTPStatus.SERVICE_UNAVAILABLE)
+            self._page(query, error=str(error), status=HTTPStatus.SERVICE_UNAVAILABLE, **options)
         except EmbeddingError:
             self.log_error("Embedding request failed")
             self._page(query, error="The embedding server couldn’t complete this search.",
-                       status=HTTPStatus.BAD_GATEWAY)
+                       status=HTTPStatus.BAD_GATEWAY, **options)
         except (StorageError, OSError):
             self.log_error("Could not read the search index")
             self._page(query, error="The search index is unavailable.",
-                       status=HTTPStatus.SERVICE_UNAVAILABLE)
+                       status=HTTPStatus.SERVICE_UNAVAILABLE, **options)
         else:
-            self._page(query, matches)
+            self._page(query, matches, **options)
 
     def _preview(self, token: str) -> None:
         path = self.server.preview_path(token)
@@ -216,7 +237,8 @@ class SearchHandler(BaseHTTPRequestHandler):
 
     def _page(
         self, query: str = "", matches: list[Match] | None = None,
-        *, error: str = "", status: HTTPStatus = HTTPStatus.OK,
+        *, filename_filter: str = "", limit: str = DEFAULT_RESULT_LIMIT,
+        error: str = "", status: HTTPStatus = HTTPStatus.OK,
     ) -> None:
         results = None
         if matches is not None:
@@ -233,7 +255,8 @@ class SearchHandler(BaseHTTPRequestHandler):
                 })
         self._render(
             "search.html", status, page="search", query=query, results=results, error=error,
-            max_query_length=MAX_QUERY_LENGTH,
+            max_query_length=MAX_QUERY_LENGTH, filename_filter=filename_filter,
+            max_filename_filter_length=MAX_FILENAME_FILTER_LENGTH, limit=limit, result_limits=RESULT_LIMITS,
         )
 
     def _scan_action(self, form: dict[str, list[str]]) -> None:

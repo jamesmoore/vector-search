@@ -68,8 +68,9 @@ with the same `VECTOR_SCAN_MODEL` and `VECTOR_SCAN_DB` as the CLI.
 python -m vector_scan serve --host 127.0.0.1 --port 8080 --media-root ./documents
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The UI shows the top ten
-matches and their cosine scores. An image preview is available when its
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The UI shows cosine scores for the top 10, 50, or 100 matches. The optional
+filename filter matches a case-insensitive substring of the filename, including
+its extension. An image preview is available when its
 indexed path resolves to an existing image inside an allowed media root.
 Repeat `--media-root` to allow more directories.
 

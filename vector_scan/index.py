@@ -132,13 +132,17 @@ def _document_vectors(embedder: Embedder, data: bytes, media_type: str) -> list[
     return vectors
 
 
-def search(store: IndexStore, embedder: Embedder, query: str, limit: int = 10) -> list[Match]:
+def search(
+    store: IndexStore, embedder: Embedder, query: str, limit: int = 10,
+    *, filename_filter: str = "",
+) -> list[Match]:
     if not query.strip() or limit < 1:
         raise ValueError("Search requires non-empty text and a positive result limit")
     with store.transaction():
         if next(iter(store.live_vectors(embedder.configuration)), None) is None:
             return []
     query_vector = embedder.query(query.strip())
+    filename_filter = filename_filter.strip().casefold()
     with store.transaction():
         best = {}
         for content, vector in store.live_vectors(embedder.configuration):
@@ -150,5 +154,6 @@ def search(store: IndexStore, embedder: Embedder, query: str, limit: int = 10) -
             Match(file.path, best[file.content])
             for file in store.files()
             if file.content in best
+            and (not filename_filter or filename_filter in Path(file.path).name.casefold())
         ]
     return sorted(matches, key=lambda match: (-match.score, match.path))[:limit]

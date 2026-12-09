@@ -16,7 +16,7 @@ header .shell { min-height: 3.5rem; display: flex; align-items: center; }
 main { padding: clamp(2rem, 7vw, 4rem) 0 3rem; }
 h1 { margin: 0 0 1.25rem; font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.1; letter-spacing: -.05em; }
 form { display: flex; gap: .625rem; margin-bottom: 2rem; }
-input, button { font: inherit; border-radius: .5rem; }
+input, button, select { font: inherit; border-radius: .5rem; }
 input { min-width: 0; flex: 1; padding: .8rem 1rem; border: 1px solid #a4b3aa; background: white; color: inherit; }
 input::placeholder { color: var(--muted); }
 button { padding: .8rem 1.2rem; background: var(--accent); color: white; border: 1px solid transparent; font-weight: 650; cursor: pointer; }
@@ -62,3 +62,11 @@ button.secondary:hover { background: #edf2e9; }
 .endpoint-selection .directories { margin-bottom: .75rem; }
 .endpoint-option { display: flex; align-items: baseline; gap: .5rem; min-width: 0; }
 .endpoint-option input { flex: none; accent-color: var(--accent); margin: 0; }
+
+.search-form { display: grid; gap: .85rem; }
+.search-query, .search-options { display: flex; gap: .625rem; }
+.search-options { align-items: flex-end; }
+.search-options label { display: grid; gap: .3rem; color: var(--muted); font-size: .875rem; }
+.search-options label:first-child { flex: 1; min-width: 0; max-width: 21rem; }
+.search-options input, .search-options select { padding: .45rem .65rem; color: #172823; }
+.search-options select { border: 1px solid #a4b3aa; background: white; }

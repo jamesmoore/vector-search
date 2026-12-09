@@ -3,11 +3,28 @@
 {% block title %}Search{% endblock %}
 
 {% block content %}
-  <form action="/search" method="post" role="search">
-    <label class="visually-hidden" for="q">Describe what you’re looking for</label>
-    <input id="q" name="q" type="search" value="{{ query }}" maxlength="{{ max_query_length }}"
-           placeholder="Try “a lighthouse at dusk”" required autofocus>
-    <button type="submit">Search</button>
+  <form class="search-form" action="/search" method="post" role="search">
+    <div class="search-query">
+      <label class="visually-hidden" for="q">Describe what you’re looking for</label>
+      <input id="q" name="q" type="search" value="{{ query }}" maxlength="{{ max_query_length }}"
+             placeholder="Try “a lighthouse at dusk”" required autofocus>
+      <button type="submit">Search</button>
+    </div>
+    <div class="search-options">
+      <label>
+        Filename contains
+        <input name="filename" type="search" value="{{ filename_filter }}"
+               maxlength="{{ max_filename_filter_length }}" placeholder="e.g. .gif">
+      </label>
+      <label>
+        Max results
+        <select name="limit">
+          {% for count in result_limits %}
+            <option value="{{ count }}"{% if count == limit %} selected{% endif %}>{{ count }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
   </form>
   {% if error %}
     <p class="notice error" role="alert">{{ error }}</p>
@@ -37,6 +54,9 @@
       </ol>
     </section>
   {% elif results is not none %}
-    <p class="notice" role="status">No files are indexed for this model.</p>
+    <p class="notice" role="status">
+      {% if filename_filter %}No indexed filenames match “{{ filename_filter }}”.
+      {% else %}No files are indexed for this model.{% endif %}
+    </p>
   {% endif %}
 {% endblock %}
