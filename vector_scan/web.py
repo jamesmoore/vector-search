@@ -50,6 +50,7 @@ class SearchServer(ThreadingHTTPServer):
             trim_blocks=True,
             lstrip_blocks=True,
         )
+        self.lightbox_script = Path(__file__).with_name("lightbox.js").read_bytes()
         self.stylesheet = Path(__file__).with_name("web.css").read_bytes()
         if jobs is None:
             with closing(SQLiteStore(self.database, read_only=True)) as store, store.transaction():
@@ -112,6 +113,8 @@ class SearchHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
         elif self.server.jobs and path == "/scan.js":
             self._bytes(HTTPStatus.OK, "text/javascript; charset=utf-8", self.server.scan_script)
+        elif path == "/lightbox.js":
+            self._bytes(HTTPStatus.OK, "text/javascript; charset=utf-8", self.server.lightbox_script)
         elif path == "/web.css":
             self._bytes(HTTPStatus.OK, "text/css; charset=utf-8", self.server.stylesheet)
         elif path.startswith("/preview/"):
@@ -213,22 +216,30 @@ class SearchHandler(BaseHTTPRequestHandler):
             self._headers(HTTPStatus.OK, IMAGE_TYPES[path.suffix.lower()], fstat(source.fileno()).st_size)
             shutil.copyfileobj(source, self.wfile)
 
-    def _headers(self, status: HTTPStatus, content_type: str, length: int) -> None:
+    def _headers(
+        self, status: HTTPStatus, content_type: str, length: int, *, lightbox: bool = False,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        cdn = " https://cdn.jsdelivr.net/npm/glightbox@3.3.1/dist/" if lightbox else ""
+        # GLightbox writes sizing styles and a scrollbar compensation rule at runtime.
+        inline_styles = " 'unsafe-inline'" if lightbox else ""
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; "
+            f"default-src 'none'; style-src 'self'{cdn}{inline_styles}; img-src 'self'; "
+            f"script-src 'self'{cdn}; connect-src 'self'; "
             "form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
 
-    def _bytes(self, status: HTTPStatus, content_type: str, content: bytes) -> None:
-        self._headers(status, content_type, len(content))
+    def _bytes(
+        self, status: HTTPStatus, content_type: str, content: bytes, *, lightbox: bool = False,
+    ) -> None:
+        self._headers(status, content_type, len(content), lightbox=lightbox)
         self.wfile.write(content)
 
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
@@ -255,6 +266,7 @@ class SearchHandler(BaseHTTPRequestHandler):
                 })
         self._render(
             "search.html", status, page="search", query=query, results=results, error=error,
+            lightbox=any(result["preview"] for result in results or []),
             max_query_length=MAX_QUERY_LENGTH, filename_filter=filename_filter,
             max_filename_filter_length=MAX_FILENAME_FILTER_LENGTH, limit=limit, result_limits=RESULT_LIMITS,
         )
@@ -343,12 +355,14 @@ class SearchHandler(BaseHTTPRequestHandler):
             for row in self.server.jobs.recent()
         ]
 
-    def _render(self, template: str, status: HTTPStatus = HTTPStatus.OK, **context) -> None:
+    def _render(
+        self, template: str, status: HTTPStatus = HTTPStatus.OK, *, lightbox: bool = False, **context,
+    ) -> None:
         html = self.server.templates.get_template(template).render(
             scans_enabled=self.server.jobs is not None,
-            endpoints_enabled=self.server.endpoints is not None, **context,
+            endpoints_enabled=self.server.endpoints is not None, lightbox=lightbox, **context,
         )
-        self._bytes(status, "text/html; charset=utf-8", html.encode())
+        self._bytes(status, "text/html; charset=utf-8", html.encode(), lightbox=lightbox)
 
 
 def serve(

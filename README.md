@@ -72,7 +72,9 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The UI shows cosine scores 
 filename filter matches a case-insensitive substring of the filename, including
 its extension. An image preview is available when its
 indexed path resolves to an existing image inside an allowed media root.
-Repeat `--media-root` to allow more directories.
+Repeat `--media-root` to allow more directories. Click a thumbnail to open the
+GLightbox gallery. The browser loads GLightbox from jsDelivr and can still
+open the original image in a new tab if the CDN is unavailable.
 
 In Docker, mount the database volume and the media at the same container
 paths used for the scan:
