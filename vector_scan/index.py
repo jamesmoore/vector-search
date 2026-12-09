@@ -154,6 +154,6 @@ def search(
             Match(file.path, best[file.content])
             for file in store.files()
             if file.content in best
-            and (not filename_filter or filename_filter in Path(file.path).name.casefold())
+            and (not filename_filter or filename_filter in file.path.casefold())
         ]
     return sorted(matches, key=lambda match: (-match.score, match.path))[:limit]
