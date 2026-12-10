@@ -24,6 +24,13 @@ class ScanResult:
     errors: list[str] = field(default_factory=list)
 
 
+@dataclass
+class SearchTimings:
+    embedding_seconds: float = 0.0
+    ranking_seconds: float = 0.0
+    vectors_scored: int = 0
+
+
 @dataclass(frozen=True)
 class VectorReference:
     configuration: str
@@ -148,20 +155,24 @@ def _document_vectors(embedder: Embedder, data: bytes, media_type: str) -> list[
 
 def search(
     store: IndexStore, embedder: Embedder, query: str, limit: int = 10,
-    *, filename_filter: str = "",
+    *, filename_filter: str = "", timings: SearchTimings | None = None,
 ) -> list[Match]:
     if not query.strip() or limit < 1:
         raise ValueError("Search requires non-empty text and a positive result limit")
     with store.transaction():
         if next(iter(store.live_vectors(embedder.configuration)), None) is None:
             return []
+    started = perf_counter()
     query_vector = embedder.query(query.strip())
+    if timings is not None:
+        timings.embedding_seconds = perf_counter() - started
     with store.transaction():
-        return _rank(store, embedder.configuration, query_vector, limit, filename_filter)
+        return _rank(store, embedder.configuration, query_vector, limit, filename_filter, timings=timings)
 
 
 def find_similar_images(
-    store: IndexStore, source: VectorReference, limit: int = 10, *, filename_filter: str = "",
+    store: IndexStore, source: VectorReference, limit: int = 10,
+    *, filename_filter: str = "", timings: SearchTimings | None = None,
 ) -> list[Match]:
     if limit < 1:
         raise ValueError("Search requires a positive result limit")
@@ -177,14 +188,16 @@ def find_similar_images(
             raise StorageError("Invalid source vector in the index")
         return _rank(
             store, source.configuration, tuple(value / norm for value in vector),
-            limit, filename_filter, similar_to=source.path,
+            limit, filename_filter, similar_to=source.path, timings=timings,
         )
 
 
 def _rank(
     store: IndexStore, configuration: str, query_vector: Vector, limit: int,
-    filename_filter: str, *, similar_to: str | None = None,
+    filename_filter: str, *, similar_to: str | None = None, timings: SearchTimings | None = None,
 ) -> list[Match]:
+    started = perf_counter()
+    vectors_scored = 0
     filename_filter = filename_filter.strip().casefold()
     images_only = similar_to is not None
     best: dict[ContentKey, tuple[float, int]] = {}
@@ -193,6 +206,7 @@ def _rank(
             continue
         if len(vector) != len(query_vector):
             raise EmbeddingError("Vector dimensions differ; check the model and rebuild the index")
+        vectors_scored += 1
         score = max(-1.0, min(sum(a * b for a, b in zip(query_vector, vector)), 1.0))
         previous = best.get(content)
         if previous is None or (score, -chunk) > (previous[0], -previous[1]):
@@ -207,4 +221,8 @@ def _rank(
         score, chunk = best[file.content]
         reference = VectorReference(configuration, file.path, file.content, chunk)
         matches.append(Match(file.path, score, reference))
-    return sorted(matches, key=lambda match: (-match.score, match.path))[:limit]
+    results = sorted(matches, key=lambda match: (-match.score, match.path))[:limit]
+    if timings is not None:
+        timings.ranking_seconds = perf_counter() - started
+        timings.vectors_scored = vectors_scored
+    return results

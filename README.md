@@ -99,6 +99,11 @@ search uses SQLite alone and works even if llama.cpp is unavailable. Open
 similarity links remain valid until the web server restarts or the source
 changes in the index.
 
+Successful web searches log the number of vectors scored and results returned,
+plus embedding, ranking, page, and total times in milliseconds. Similar-image
+searches have zero embedding time. Page time covers server-side result
+preparation and the HTML response. Preview downloads are separate requests.
+
 ## Web endpoints
 
 Open **Endpoints** to add or delete server URLs. Choose a radio button and

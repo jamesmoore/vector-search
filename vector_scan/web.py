@@ -10,6 +10,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from os import fstat
 from pathlib import Path
+from time import perf_counter
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
@@ -17,7 +18,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoes
 from .embedding import Embedder, EmbeddingError
 from .endpoints import EndpointSettings, NoEndpointError
 from .index import (
-    IMAGE_TYPES, Match, SourceNotIndexed, VectorReference, find_similar_images, search,
+    IMAGE_TYPES, Match, SearchTimings, SourceNotIndexed, VectorReference, find_similar_images, search,
 )
 from .scan_jobs import ScanJobs
 from .sqlite_store import SQLiteStore
@@ -210,6 +211,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             return
 
     def _search(self, query: str, filename_filter: str, limit: str) -> None:
+        started = perf_counter()
         options = self._search_options(filename_filter, limit)
         if not 0 < len(query) <= MAX_QUERY_LENGTH:
             self._page(
@@ -223,11 +225,12 @@ class SearchHandler(BaseHTTPRequestHandler):
                 status=HTTPStatus.BAD_REQUEST, **options,
             )
             return
+        timings = SearchTimings()
         try:
             with closing(SQLiteStore(self.server.database, read_only=True)) as store:
                 matches = search(
                     store, self.server.active_embedder(), query, int(limit),
-                    filename_filter=filename_filter,
+                    filename_filter=filename_filter, timings=timings,
                 )
         except NoEndpointError as error:
             self._page(query, error=str(error), status=HTTPStatus.SERVICE_UNAVAILABLE, **options)
@@ -240,7 +243,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             self._page(query, error="The search index is unavailable.",
                        status=HTTPStatus.SERVICE_UNAVAILABLE, **options)
         else:
-            self._page(query, matches, **options)
+            self._timed_results("text", started, timings, matches, query=query, **options)
 
     @staticmethod
     def _search_options(filename_filter: str, limit: str) -> dict[str, str]:
@@ -250,6 +253,7 @@ class SearchHandler(BaseHTTPRequestHandler):
         }
 
     def _similar(self, token: str, filename_filter: str, limit: str) -> None:
+        started = perf_counter()
         source = self.server.similarity_source(token)
         if source is None:
             self._page(
@@ -262,9 +266,12 @@ class SearchHandler(BaseHTTPRequestHandler):
         if len(filename_filter) > MAX_FILENAME_FILTER_LENGTH or limit not in RESULT_LIMITS:
             self._page(error=SEARCH_OPTIONS_ERROR, status=HTTPStatus.BAD_REQUEST, **options)
             return
+        timings = SearchTimings()
         try:
             with closing(SQLiteStore(self.server.database, read_only=True)) as store:
-                matches = find_similar_images(store, source, int(limit), filename_filter=filename_filter)
+                matches = find_similar_images(
+                    store, source, int(limit), filename_filter=filename_filter, timings=timings,
+                )
         except SourceNotIndexed as error:
             self._page(error=str(error), status=HTTPStatus.NOT_FOUND, **options)
         except (EmbeddingError, StorageError, OSError):
@@ -272,7 +279,21 @@ class SearchHandler(BaseHTTPRequestHandler):
             self._page(error="Could not compare the stored vectors.",
                        status=HTTPStatus.SERVICE_UNAVAILABLE, **options)
         else:
-            self._page(matches=matches, **options)
+            self._timed_results("similar", started, timings, matches, **options)
+
+    def _timed_results(
+        self, mode: str, started: float, timings: SearchTimings, matches: list[Match], **options,
+    ) -> None:
+        page_started = perf_counter()
+        self._page(matches=matches, **options)
+        finished = perf_counter()
+        self.log_message(
+            "search mode=%s vectors_scored=%d results=%d limit=%s embedding_ms=%.1f ranking_ms=%.1f "
+            "page_ms=%.1f total_ms=%.1f",
+            mode, timings.vectors_scored, len(matches), options["limit"],
+            timings.embedding_seconds * 1000, timings.ranking_seconds * 1000,
+            (finished - page_started) * 1000, (finished - started) * 1000,
+        )
 
     def _preview(self, token: str) -> None:
         path = self.server.preview_path(token)
