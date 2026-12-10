@@ -9,13 +9,15 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from os import fstat
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from .embedding import Embedder, EmbeddingError
 from .endpoints import EndpointSettings, NoEndpointError
-from .index import IMAGE_TYPES, Match, search
+from .index import (
+    IMAGE_TYPES, Match, SourceNotIndexed, VectorReference, find_similar_images, search,
+)
 from .scan_jobs import ScanJobs
 from .sqlite_store import SQLiteStore
 from .storage import StorageError
@@ -25,6 +27,9 @@ MAX_FORM_BYTES = 16_384
 MAX_FILENAME_FILTER_LENGTH = 255
 RESULT_LIMITS = ("10", "50", "100")
 DEFAULT_RESULT_LIMIT = RESULT_LIMITS[0]
+SEARCH_OPTIONS_ERROR = (
+    f"Use at most {MAX_FILENAME_FILTER_LENGTH} filename characters and select 10, 50, or 100 results."
+)
 
 
 class SearchServer(ThreadingHTTPServer):
@@ -43,6 +48,7 @@ class SearchServer(ThreadingHTTPServer):
         self.form_token = secrets.token_urlsafe()
         self.scan_script = Path(__file__).with_name("scan.js").read_bytes() if jobs else b""
         self.preview_key = secrets.token_bytes(32)
+        self.similarity_key = secrets.token_bytes(32)
         self.templates = Environment(
             loader=FileSystemLoader(Path(__file__).with_name("templates")),
             autoescape=select_autoescape(("html",)),
@@ -94,14 +100,41 @@ class SearchServer(ThreadingHTTPServer):
             return None
         return self.image_path(base64.urlsafe_b64decode(encoded).decode())
 
+    def similarity_token(self, source: VectorReference) -> str:
+        payload = json.dumps([source.configuration, source.path, source.content, source.chunk]).encode()
+        encoded = base64.urlsafe_b64encode(payload).decode()
+        signature = hmac.digest(self.similarity_key, encoded.encode(), "sha256").hex()
+        return f"{signature}.{encoded}"
+
+    def similarity_source(self, token: str) -> VectorReference | None:
+        signature, separator, encoded = token.partition(".")
+        if not separator or not token.isascii():
+            return None
+        expected = hmac.digest(self.similarity_key, encoded.encode(), "sha256").hex()
+        if not hmac.compare_digest(signature, expected):
+            return None
+        configuration, path, (digest, media_type), chunk = json.loads(base64.urlsafe_b64decode(encoded))
+        return VectorReference(configuration, path, (digest, media_type), chunk)
+
 
 class SearchHandler(BaseHTTPRequestHandler):
     server: SearchServer
 
     def do_GET(self) -> None:
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path == "/":
             self._page()
+        elif path == "/similar":
+            try:
+                form = parse_qs(url.query, max_num_fields=10)
+            except ValueError:
+                self.send_error(HTTPStatus.BAD_REQUEST)
+                return
+            self._similar(
+                form.get("source", [""])[0], form.get("filename", [""])[0].strip(),
+                form.get("limit", [DEFAULT_RESULT_LIMIT])[0],
+            )
         elif self.server.endpoints and path == "/endpoints":
             self._endpoints_page()
         elif self.server.jobs and path == "/scan":
@@ -167,10 +200,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             return
 
     def _search(self, query: str, filename_filter: str, limit: str) -> None:
-        options = {
-            "filename_filter": filename_filter[:MAX_FILENAME_FILTER_LENGTH],
-            "limit": limit if limit in RESULT_LIMITS else DEFAULT_RESULT_LIMIT,
-        }
+        options = self._search_options(filename_filter, limit)
         if not 0 < len(query) <= MAX_QUERY_LENGTH:
             self._page(
                 query[:MAX_QUERY_LENGTH], error=f"Enter between 1 and {MAX_QUERY_LENGTH} characters.",
@@ -179,7 +209,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             return
         if len(filename_filter) > MAX_FILENAME_FILTER_LENGTH or limit not in RESULT_LIMITS:
             self._page(
-                query, error=f"Use at most {MAX_FILENAME_FILTER_LENGTH} filename characters and select 10, 50, or 100 results.",
+                query, error=SEARCH_OPTIONS_ERROR,
                 status=HTTPStatus.BAD_REQUEST, **options,
             )
             return
@@ -201,6 +231,38 @@ class SearchHandler(BaseHTTPRequestHandler):
                        status=HTTPStatus.SERVICE_UNAVAILABLE, **options)
         else:
             self._page(query, matches, **options)
+
+    @staticmethod
+    def _search_options(filename_filter: str, limit: str) -> dict[str, str]:
+        return {
+            "filename_filter": filename_filter[:MAX_FILENAME_FILTER_LENGTH],
+            "limit": limit if limit in RESULT_LIMITS else DEFAULT_RESULT_LIMIT,
+        }
+
+    def _similar(self, token: str, filename_filter: str, limit: str) -> None:
+        source = self.server.similarity_source(token)
+        if source is None:
+            self._page(
+                error="This similarity link is invalid or expired. Run a new search to continue.",
+                status=HTTPStatus.NOT_FOUND,
+            )
+            return
+        options = self._search_options(filename_filter, limit)
+        options.update(source_token=token, source_name=Path(source.path).name)
+        if len(filename_filter) > MAX_FILENAME_FILTER_LENGTH or limit not in RESULT_LIMITS:
+            self._page(error=SEARCH_OPTIONS_ERROR, status=HTTPStatus.BAD_REQUEST, **options)
+            return
+        try:
+            with closing(SQLiteStore(self.server.database, read_only=True)) as store:
+                matches = find_similar_images(store, source, int(limit), filename_filter=filename_filter)
+        except SourceNotIndexed as error:
+            self._page(error=str(error), status=HTTPStatus.NOT_FOUND, **options)
+        except (EmbeddingError, StorageError, OSError):
+            self.log_error("Could not rank similar images from the search index")
+            self._page(error="Could not compare the stored vectors.",
+                       status=HTTPStatus.SERVICE_UNAVAILABLE, **options)
+        else:
+            self._page(matches=matches, **options)
 
     def _preview(self, token: str) -> None:
         path = self.server.preview_path(token)
@@ -249,6 +311,7 @@ class SearchHandler(BaseHTTPRequestHandler):
     def _page(
         self, query: str = "", matches: list[Match] | None = None,
         *, filename_filter: str = "", limit: str = DEFAULT_RESULT_LIMIT,
+        source_token: str = "", source_name: str = "",
         error: str = "", status: HTTPStatus = HTTPStatus.OK,
     ) -> None:
         results = None
@@ -257,18 +320,25 @@ class SearchHandler(BaseHTTPRequestHandler):
             for match in matches:
                 path = Path(match.path)
                 is_image = path.suffix.lower() in IMAGE_TYPES
+                similar_url = "/similar?" + urlencode({
+                    "source": self.server.similarity_token(match.reference),
+                    "filename": filename_filter,
+                    "limit": limit,
+                })
                 results.append({
                     "name": path.name,
                     "directory": str(path.parent),
                     "score": match.score,
                     "is_image": is_image,
                     "preview": self.server.preview_url(match.path) if is_image else None,
+                    "similar_url": similar_url,
                 })
         self._render(
             "search.html", status, page="search", query=query, results=results, error=error,
             lightbox=any(result["preview"] for result in results or []),
             max_query_length=MAX_QUERY_LENGTH, filename_filter=filename_filter,
             max_filename_filter_length=MAX_FILENAME_FILTER_LENGTH, limit=limit, result_limits=RESULT_LIMITS,
+            source_token=source_token, source_name=source_name,
         )
 
     def _scan_action(self, form: dict[str, list[str]]) -> None:

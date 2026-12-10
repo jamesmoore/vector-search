@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -7,7 +8,7 @@ from pathlib import Path
 from time import perf_counter
 
 from .embedding import Embedder, EmbeddingError
-from .storage import IndexedFile, IndexStore, Vector
+from .storage import ContentKey, IndexedFile, IndexStore, StorageError, Vector
 
 TEXT_EXTENSIONS = {".txt", ".md", ".rst", ".log", ".csv", ".tsv", ".json", ".yaml", ".yml"}
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif"}
@@ -24,9 +25,22 @@ class ScanResult:
 
 
 @dataclass(frozen=True)
+class VectorReference:
+    configuration: str
+    path: str
+    content: ContentKey
+    chunk: int
+
+
+class SourceNotIndexed(Exception):
+    pass
+
+
+@dataclass(frozen=True)
 class Match:
     path: str
     score: float
+    reference: VectorReference
 
 
 def scan(
@@ -142,18 +156,55 @@ def search(
         if next(iter(store.live_vectors(embedder.configuration)), None) is None:
             return []
     query_vector = embedder.query(query.strip())
-    filename_filter = filename_filter.strip().casefold()
     with store.transaction():
-        best = {}
-        for content, vector in store.live_vectors(embedder.configuration):
-            if len(vector) != len(query_vector):
-                raise EmbeddingError("Vector dimensions differ; check the model and rebuild the index")
-            score = sum(a * b for a, b in zip(query_vector, vector))
-            best[content] = max(best.get(content, -1.0), min(score, 1.0))
-        matches = [
-            Match(file.path, best[file.content])
-            for file in store.files()
-            if file.content in best
-            and (not filename_filter or filename_filter in file.path.casefold())
-        ]
+        return _rank(store, embedder.configuration, query_vector, limit, filename_filter)
+
+
+def find_similar_images(
+    store: IndexStore, source: VectorReference, limit: int = 10, *, filename_filter: str = "",
+) -> list[Match]:
+    if limit < 1:
+        raise ValueError("Search requires a positive result limit")
+    with store.transaction():
+        file = store.get_file(source.path)
+        if file is None or file.content != source.content:
+            raise SourceNotIndexed("The source result is no longer indexed. Run a new search to continue.")
+        vector = store.get_vector(source.configuration, source.content, source.chunk)
+        if vector is None:
+            raise SourceNotIndexed("The source vector is no longer indexed. Run a new search to continue.")
+        norm = math.hypot(*vector)
+        if not norm or not math.isfinite(norm):
+            raise StorageError("Invalid source vector in the index")
+        return _rank(
+            store, source.configuration, tuple(value / norm for value in vector),
+            limit, filename_filter, similar_to=source.path,
+        )
+
+
+def _rank(
+    store: IndexStore, configuration: str, query_vector: Vector, limit: int,
+    filename_filter: str, *, similar_to: str | None = None,
+) -> list[Match]:
+    filename_filter = filename_filter.strip().casefold()
+    images_only = similar_to is not None
+    best: dict[ContentKey, tuple[float, int]] = {}
+    for content, chunk, vector in store.live_chunks(configuration):
+        if images_only and content[1] not in IMAGE_TYPES.values():
+            continue
+        if len(vector) != len(query_vector):
+            raise EmbeddingError("Vector dimensions differ; check the model and rebuild the index")
+        score = max(-1.0, min(sum(a * b for a, b in zip(query_vector, vector)), 1.0))
+        previous = best.get(content)
+        if previous is None or (score, -chunk) > (previous[0], -previous[1]):
+            best[content] = (score, chunk)
+
+    matches = []
+    for file in store.files():
+        if file.path == similar_to or file.content not in best:
+            continue
+        if filename_filter and filename_filter not in file.path.casefold():
+            continue
+        score, chunk = best[file.content]
+        reference = VectorReference(configuration, file.path, file.content, chunk)
+        matches.append(Match(file.path, score, reference))
     return sorted(matches, key=lambda match: (-match.score, match.path))[:limit]

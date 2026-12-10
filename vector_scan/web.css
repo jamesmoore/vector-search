@@ -70,3 +70,9 @@ button.secondary:hover { background: #edf2e9; }
 .search-options label:first-child { flex: 1; min-width: 0; max-width: 21rem; }
 .search-options input, .search-options select { padding: .45rem .65rem; color: #172823; }
 .search-options select { border: 1px solid #a4b3aa; background: white; }
+
+.text-search-link, .similar-link { color: var(--accent); font-size: .875rem; }
+.similar-link { display: inline-block; margin-top: .3rem; }
+.similar-heading { overflow-wrap: anywhere; margin-top: .55rem; }
+.similar-submit { padding: .45rem .65rem; font-size: .875rem; }
+.search-options:has(.similar-submit) { flex-wrap: wrap; }

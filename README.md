@@ -91,6 +91,14 @@ The web UI serves image previews from the original files. It has no login.
 Keep it on loopback or restrict access to trusted users through your existing
 network or proxy.
 
+Click **Find similar images** on a result to search using its stored vector.
+For a text result, this uses the best-matching chunk. The source file is
+omitted, and copies at other paths can still appear. The filename filter,
+result count, image previews, and gallery also work in this mode. Similarity
+search uses SQLite alone and works even if llama.cpp is unavailable. Open
+similarity links remain valid until the web server restarts or the source
+changes in the index.
+
 ## Web endpoints
 
 Open **Endpoints** to add or delete server URLs. Choose a radio button and

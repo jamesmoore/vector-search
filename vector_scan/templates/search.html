@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Search{% endblock %}
+{% block title %}{{ "Similar images" if source_token else "Search" }}{% endblock %}
 
 {% block scripts %}
   {% if lightbox %}
@@ -13,13 +13,22 @@
 {% endblock %}
 
 {% block content %}
-  <form class="search-form" action="/search" method="post" role="search">
-    <div class="search-query">
-      <label class="visually-hidden" for="q">Describe what you’re looking for</label>
-      <input id="q" name="q" type="search" value="{{ query }}" maxlength="{{ max_query_length }}"
-             placeholder="Try “a lighthouse at dusk”" required autofocus>
-      <button type="submit">Search</button>
-    </div>
+  {% if source_token %}
+    <a class="text-search-link" href="/">Text search</a>
+    <h3 class="similar-heading">Images similar to {{ source_name }}</h3>
+  {% endif %}
+  <form class="search-form" action="{{ '/similar' if source_token else '/search' }}"
+        method="{{ 'get' if source_token else 'post' }}" role="search">
+    {% if source_token %}
+      <input type="hidden" name="source" value="{{ source_token }}">
+    {% else %}
+      <div class="search-query">
+        <label class="visually-hidden" for="q">Describe what you’re looking for</label>
+        <input id="q" name="q" type="search" value="{{ query }}" maxlength="{{ max_query_length }}"
+               placeholder="Try “a lighthouse at dusk”" required autofocus>
+        <button type="submit">Search</button>
+      </div>
+    {% endif %}
     <div class="search-options">
       <label>
         Filename contains
@@ -34,6 +43,7 @@
           {% endfor %}
         </select>
       </label>
+      {% if source_token %}<button class="similar-submit" type="submit">Update results</button>{% endif %}
     </div>
   </form>
   {% if error %}
@@ -57,7 +67,11 @@
             {% else %}
               <span class="thumb" aria-hidden="true"><span class="document"></span></span>
             {% endif %}
-            <div class="file"><h3>{{ result.name }}</h3><p>{{ result.directory }}</p></div>
+            <div class="file">
+              <h3>{{ result.name }}</h3>
+              <p>{{ result.directory }}</p>
+              <a class="similar-link" href="{{ result.similar_url }}">Find similar images</a>
+            </div>
             {% set score = "%.4f"|format(result.score) %}
             <span class="score" aria-label="Cosine similarity {{ score }}">{{ score }}</span>
           </li>
@@ -66,7 +80,9 @@
     </section>
   {% elif results is not none %}
     <p class="notice" role="status">
-      {% if filename_filter %}No indexed filenames match “{{ filename_filter }}”.
+      {% if source_token and filename_filter %}No indexed images match “{{ filename_filter }}”.
+      {% elif source_token %}No other images are indexed for this model.
+      {% elif filename_filter %}No indexed filenames match “{{ filename_filter }}”.
       {% else %}No files are indexed for this model.{% endif %}
     </p>
   {% endif %}

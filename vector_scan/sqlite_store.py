@@ -114,15 +114,30 @@ class SQLiteStore:
         self._db.execute("INSERT INTO documents VALUES (?, ?, ?)", key)
 
     def live_vectors(self, configuration: str) -> Iterator[tuple[ContentKey, Vector]]:
+        for content, _, vector in self.live_chunks(configuration):
+            yield content, vector
+
+    def live_chunks(self, configuration: str) -> Iterator[tuple[ContentKey, int, Vector]]:
         rows = self._db.execute(
-            "SELECT e.hash, e.media_type, e.vector FROM embeddings e WHERE e.configuration = ? "
+            "SELECT e.hash, e.media_type, e.chunk, e.vector FROM embeddings e WHERE e.configuration = ? "
             "AND EXISTS (SELECT 1 FROM files f WHERE f.hash = e.hash AND f.media_type = e.media_type)",
             (configuration,),
         )
-        for digest, media_type, blob in rows:
-            if len(blob) % 4:
-                raise StorageError("Invalid vector data in the index")
-            yield (digest, media_type), struct.unpack(f"<{len(blob) // 4}f", blob)
+        for digest, media_type, chunk, blob in rows:
+            yield (digest, media_type), chunk, self._decode_vector(blob)
+
+    def get_vector(self, configuration: str, content: ContentKey, chunk: int) -> Vector | None:
+        row = self._db.execute(
+            "SELECT vector FROM embeddings WHERE configuration = ? AND hash = ? AND media_type = ? AND chunk = ?",
+            (configuration, *content, chunk),
+        ).fetchone()
+        return self._decode_vector(row[0]) if row else None
+
+    @staticmethod
+    def _decode_vector(blob: bytes) -> Vector:
+        if len(blob) % 4:
+            raise StorageError("Invalid vector data in the index")
+        return struct.unpack(f"<{len(blob) // 4}f", blob)
 
     def files(self) -> Iterator[IndexedFile]:
         rows = self._db.execute("SELECT path, mtime_ns, size, hash, media_type FROM files")
