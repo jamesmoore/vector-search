@@ -285,7 +285,7 @@ class SearchHandler(BaseHTTPRequestHandler):
         self, mode: str, started: float, timings: SearchTimings, matches: list[Match], **options,
     ) -> None:
         page_started = perf_counter()
-        self._page(matches=matches, **options)
+        self._page(matches=matches, elapsed_ms=(page_started - started) * 1000, **options)
         finished = perf_counter()
         self.log_message(
             "search mode=%s vectors_scored=%d results=%d limit=%s embedding_ms=%.1f ranking_ms=%.1f "
@@ -342,7 +342,7 @@ class SearchHandler(BaseHTTPRequestHandler):
     def _page(
         self, query: str = "", matches: list[Match] | None = None,
         *, filename_filter: str = "", limit: str = DEFAULT_RESULT_LIMIT,
-        source_token: str = "", source_name: str = "",
+        source_token: str = "", source_name: str = "", elapsed_ms: float | None = None,
         error: str = "", status: HTTPStatus = HTTPStatus.OK,
     ) -> None:
         results = None
@@ -370,7 +370,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             lightbox=any(result["preview"] for result in results or []),
             max_query_length=MAX_QUERY_LENGTH, filename_filter=filename_filter,
             max_filename_filter_length=MAX_FILENAME_FILTER_LENGTH, limit=limit, result_limits=RESULT_LIMITS,
-            source_token=source_token, source_name=source_name, view=self._view(),
+            source_token=source_token, source_name=source_name, elapsed_ms=elapsed_ms, view=self._view(),
         )
 
     def _view(self) -> str:

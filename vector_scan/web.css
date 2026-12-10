@@ -24,6 +24,7 @@ button:hover { background: #174a37; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .results-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; margin-bottom: .625rem; }
 .results-heading h2 { font-size: 1.125rem; margin: 0; }
+.results-time { color: var(--muted); font-size: .875rem; font-weight: 400; white-space: nowrap; }
 .score-heading { color: var(--muted); font-size: .8rem; text-align: right; margin: 0 .75rem .3rem; }
 .score-heading:has(+ .results[data-view="grid"]) { display: none; }
 .results { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: .75rem; background: white; }

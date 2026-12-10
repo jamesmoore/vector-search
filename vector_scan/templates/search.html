@@ -54,7 +54,10 @@
   {% elif results %}
     <section aria-labelledby="results-title">
       <div class="results-heading">
-        <h2 id="results-title">{{ results|length }} {{ 'result' if results|length == 1 else 'results' }}</h2>
+        <h2 id="results-title">
+          {{ results|length }} {{ 'result' if results|length == 1 else 'results' }}
+          {% if elapsed_ms is not none %}<span class="results-time">· {{ "%.0f"|format(elapsed_ms) }} ms</span>{% endif %}
+        </h2>
         <div class="view-toggle" role="group" aria-label="Layout" hidden>
           {% for option in ("list", "grid") %}
             <button type="button" class="secondary" data-view="{{ option }}"
