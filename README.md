@@ -1,7 +1,8 @@
 # vector-scan
 
 Index local files in SQLite and search them with text using a llama.cpp
-embedding server. The scan and search commands use only the Python standard library. The web UI uses Jinja.
+embedding server. Search uses the sqlite-vec extension for exact cosine
+ranking. The web UI uses Jinja.
 
 Set `VECTOR_SCAN_URL` to the base URL of a running llama.cpp embedding
 server for CLI scans and searches. The web UI can use that URL or an endpoint
@@ -28,9 +29,11 @@ docker run --rm --env VECTOR_SCAN_URL \
 Keep the input mount at the same container path across scans. Results report
 absolute paths as seen by the scanner.
 
-Run locally from this directory with Python 3.10+ using
-`python -m vector_scan scan --path ./documents` and
-`python -m vector_scan search "a photo of a lighthouse"`.
+For native use, install dependencies with `python -m pip install -r requirements.txt`
+in a Python 3.10+ environment with SQLite extension loading enabled. Then run
+`python -m vector_scan scan --path ./documents` or
+`python -m vector_scan search "a photo of a lighthouse"`. The Docker image
+includes the dependencies.
 
 | Environment variable | Default |
 | --- | --- |
@@ -52,14 +55,7 @@ first frame. Browser previews can still show the animation.
 
 ## Web search
 
-For a native installation, install the web UI dependency first:
-
-```sh
-python -m pip install -r requirements.txt
-```
-
-The Docker image includes this dependency. Web templates live in
-`vector_scan/templates/`.
+Web templates live in `vector_scan/templates/`.
 
 Populate the index with `scan` or through the Scan page. Start the web UI
 with the same `VECTOR_SCAN_MODEL` and `VECTOR_SCAN_DB` as the CLI.
@@ -153,7 +149,7 @@ Search-only deployments can use `--read-only` with a read-only database mount.
   reuse the completed work.
 - A file that fails to update keeps its last indexed contents, if any.
   The scan reports file errors and returns a nonzero exit status.
-- Search uses exact cosine similarity and the best chunk per file. Duplicate
+- Search uses exact cosine similarity inside SQLite and the best chunk per file. Duplicate
   paths are returned individually. If the model behind the same alias changes,
   use a fresh database or a new model alias.
 - A future web UI can call `scan(store, embedder, root)` and

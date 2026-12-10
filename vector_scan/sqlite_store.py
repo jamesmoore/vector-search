@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Sequence
 
-from .storage import ContentKey, IndexedFile, StorageError, Vector
+from .storage import ContentKey, IndexedFile, RankedFile, StorageError, Vector
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
@@ -34,6 +34,7 @@ CREATE INDEX IF NOT EXISTS files_content ON files (hash, media_type);
 
 class SQLiteStore:
     def __init__(self, path: Path, *, read_only: bool = False):
+        self._vector_extension_loaded = False
         try:
             if read_only:
                 self._db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
@@ -138,6 +139,87 @@ class SQLiteStore:
         if len(blob) % 4:
             raise StorageError("Invalid vector data in the index")
         return struct.unpack(f"<{len(blob) // 4}f", blob)
+
+    def _load_vector_extension(self) -> None:
+        if self._vector_extension_loaded:
+            return
+        try:
+            import sqlite_vec
+        except ImportError as error:
+            raise StorageError(
+                "sqlite-vec is required for search. Run python -m pip install -r requirements.txt"
+            ) from error
+        try:
+            self._db.enable_load_extension(True)
+            try:
+                sqlite_vec.load(self._db)
+            finally:
+                self._db.enable_load_extension(False)
+        except (AttributeError, sqlite3.Error) as error:
+            raise StorageError(f"Could not load sqlite-vec: {error}") from error
+        self._db.create_function("path_casefold", 1, str.casefold, deterministic=True)
+        self._vector_extension_loaded = True
+
+    def rank_vectors(
+        self, configuration: str, query: Vector, limit: int, *,
+        filename_filter: str = "", exclude_path: str | None = None,
+        media_types: Sequence[str] = (),
+    ) -> tuple[list[RankedFile], int]:
+        self._load_vector_extension()
+        params = {
+            "configuration": configuration,
+            "query": struct.pack(f"<{len(query)}f", *query),
+            "limit": limit,
+        }
+        media_clause = ""
+        if media_types:
+            media_params = {f"media_{index}": mime for index, mime in enumerate(media_types)}
+            placeholders = ", ".join(f":{name}" for name in media_params)
+            media_clause = f"AND e.media_type IN ({placeholders})"
+            params.update(media_params)
+        path_clauses = []
+        if exclude_path is not None:
+            path_clauses.append("f.path != :exclude_path")
+            params["exclude_path"] = exclude_path
+        if filename_filter:
+            path_clauses.append("instr(path_casefold(f.path), :filename_filter) > 0")
+            params["filename_filter"] = filename_filter
+        path_filter = " AND ".join(path_clauses) or "1"
+
+        # Materialize scores once so the chunk ranking and timing count use the same rows.
+        rows = self._db.execute(f"""
+            WITH scored AS MATERIALIZED (
+                SELECT e.hash, e.media_type, e.chunk,
+                       max(-1.0, min(1.0, 1.0 - vec_distance_cosine(e.vector, :query))) AS score
+                FROM embeddings e
+                WHERE e.configuration = :configuration {media_clause}
+                  AND EXISTS (
+                      SELECT 1 FROM files f WHERE f.hash = e.hash AND f.media_type = e.media_type
+                  )
+            ), ranked_chunks AS (
+                SELECT hash, media_type, chunk, score,
+                       row_number() OVER (
+                           PARTITION BY hash, media_type ORDER BY score DESC, chunk
+                       ) AS position
+                FROM scored
+            ), top_files AS (
+                SELECT f.path, r.hash, r.media_type, r.chunk, r.score
+                FROM ranked_chunks r
+                JOIN files f ON f.hash = r.hash AND f.media_type = r.media_type
+                WHERE r.position = 1 AND {path_filter}
+                ORDER BY r.score DESC, f.path
+                LIMIT :limit
+            )
+            SELECT t.path, t.hash, t.media_type, t.chunk, t.score, totals.vectors_scored
+            FROM (SELECT count(*) AS vectors_scored FROM scored) totals
+            LEFT JOIN top_files t ON true
+            ORDER BY t.score DESC, t.path
+        """, params).fetchall()
+        return [
+            RankedFile(path, (digest, media_type), chunk, score)
+            for path, digest, media_type, chunk, score, _ in rows
+            if path is not None
+        ], rows[0][-1]
 
     def files(self) -> Iterator[IndexedFile]:
         rows = self._db.execute("SELECT path, mtime_ns, size, hash, media_type FROM files")
