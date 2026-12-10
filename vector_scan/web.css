@@ -24,7 +24,8 @@ button:hover { background: #174a37; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .results-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; margin-bottom: .625rem; }
 .results-heading h2 { font-size: 1.125rem; margin: 0; }
-.results-heading span { color: var(--muted); font-size: .8rem; }
+.score-heading { color: var(--muted); font-size: .8rem; text-align: right; margin: 0 .75rem .3rem; }
+.score-heading:has(+ .results[data-view="grid"]) { display: none; }
 .results { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: .75rem; background: white; }
 .result { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: clamp(.55rem, 2vw, 1rem); padding: .75rem; }
 .result + .result { border-top: 1px solid var(--line); }
@@ -76,3 +77,18 @@ button.secondary:hover { background: #edf2e9; }
 .similar-heading { overflow-wrap: anywhere; margin-top: .55rem; }
 .similar-submit { padding: .45rem .65rem; font-size: .875rem; }
 .search-options:has(.similar-submit) { flex-wrap: wrap; }
+
+.view-toggle { display: flex; gap: .25rem; }
+.view-toggle[hidden] { display: none; }
+.view-toggle button { padding: .25rem .6rem; font-size: .8rem; }
+.view-toggle button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+.results[data-view="grid"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: .75rem; border: 0; background: none; }
+.results[data-view="grid"] .result { grid-template-columns: minmax(0, 1fr); align-items: start; position: relative; border: 1px solid var(--line); border-radius: .75rem; background: #fff; }
+.results[data-view="grid"] .result + .result { border-top: 1px solid var(--line); }
+.results[data-view="grid"] .thumb { width: 100%; }
+.results[data-view="grid"] .file h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.results[data-view="grid"] .file p { display: none; }
+.results[data-view="grid"] .score { position: absolute; top: 1.1rem; right: 1.1rem; box-shadow: 0 0 0 1px var(--line); }
+
+.glightbox-container .gslide-desc { overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: text; }

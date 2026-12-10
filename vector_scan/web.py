@@ -6,6 +6,7 @@ import shutil
 import sys
 from contextlib import closing, nullcontext
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from os import fstat
 from pathlib import Path
@@ -57,6 +58,7 @@ class SearchServer(ThreadingHTTPServer):
             lstrip_blocks=True,
         )
         self.lightbox_script = Path(__file__).with_name("lightbox.js").read_bytes()
+        self.view_script = Path(__file__).with_name("view.js").read_bytes()
         self.stylesheet = Path(__file__).with_name("web.css").read_bytes()
         if jobs is None:
             with closing(SQLiteStore(self.database, read_only=True)) as store, store.transaction():
@@ -125,6 +127,20 @@ class SearchHandler(BaseHTTPRequestHandler):
         path = url.path
         if path == "/":
             self._page()
+        elif path == "/search":
+            try:
+                form = parse_qs(url.query, max_num_fields=10)
+            except ValueError:
+                self.send_error(HTTPStatus.BAD_REQUEST)
+                return
+            query = form.get("q", [""])[0].strip()
+            if not query:
+                self._redirect("/")
+                return
+            self._search(
+                query, form.get("filename", [""])[0].strip(),
+                form.get("limit", [DEFAULT_RESULT_LIMIT])[0],
+            )
         elif path == "/similar":
             try:
                 form = parse_qs(url.query, max_num_fields=10)
@@ -146,6 +162,8 @@ class SearchHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
         elif self.server.jobs and path == "/scan.js":
             self._bytes(HTTPStatus.OK, "text/javascript; charset=utf-8", self.server.scan_script)
+        elif path == "/view.js":
+            self._bytes(HTTPStatus.OK, "text/javascript; charset=utf-8", self.server.view_script)
         elif path == "/lightbox.js":
             self._bytes(HTTPStatus.OK, "text/javascript; charset=utf-8", self.server.lightbox_script)
         elif path == "/web.css":
@@ -157,21 +175,13 @@ class SearchHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if not (
-            self.path == "/search"
-            or (self.server.jobs and self.path == "/scan")
+            (self.server.jobs and self.path == "/scan")
             or (self.server.endpoints and self.path == "/endpoints")
         ):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         form = self._form()
         if form is None:
-            return
-        if self.path == "/search":
-            self._search(
-                form.get("q", [""])[0].strip(),
-                form.get("filename", [""])[0].strip(),
-                form.get("limit", [DEFAULT_RESULT_LIMIT])[0],
-            )
             return
         token = form.get("token", [""])[0]
         if not token.isascii() or not hmac.compare_digest(token, self.server.form_token):
@@ -327,6 +337,7 @@ class SearchHandler(BaseHTTPRequestHandler):
                 })
                 results.append({
                     "name": path.name,
+                    "path": match.path,
                     "directory": str(path.parent),
                     "score": match.score,
                     "is_image": is_image,
@@ -338,8 +349,15 @@ class SearchHandler(BaseHTTPRequestHandler):
             lightbox=any(result["preview"] for result in results or []),
             max_query_length=MAX_QUERY_LENGTH, filename_filter=filename_filter,
             max_filename_filter_length=MAX_FILENAME_FILTER_LENGTH, limit=limit, result_limits=RESULT_LIMITS,
-            source_token=source_token, source_name=source_name,
+            source_token=source_token, source_name=source_name, view=self._view(),
         )
+
+    def _view(self) -> str:
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie", "")).get("view")
+        except CookieError:
+            return "list"
+        return "grid" if morsel is not None and morsel.value == "grid" else "list"
 
     def _scan_action(self, form: dict[str, list[str]]) -> None:
         jobs = self.server.jobs

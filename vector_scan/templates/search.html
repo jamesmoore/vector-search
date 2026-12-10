@@ -10,6 +10,9 @@
             integrity="sha384-MZZbZ6RXJudK43v1qY1zOWKOU2yfeBPatuFoKyHAaAgHTUZhwblRTc9CphTt4IGQ" crossorigin="anonymous"></script>
     <script defer src="/lightbox.js"></script>
   {% endif %}
+  {% if results %}
+    <script defer src="/view.js"></script>
+  {% endif %}
 {% endblock %}
 
 {% block content %}
@@ -18,7 +21,7 @@
     <h3 class="similar-heading">Images similar to {{ source_name }}</h3>
   {% endif %}
   <form class="search-form" action="{{ '/similar' if source_token else '/search' }}"
-        method="{{ 'get' if source_token else 'post' }}" role="search">
+        method="get" role="search">
     {% if source_token %}
       <input type="hidden" name="source" value="{{ source_token }}">
     {% else %}
@@ -52,15 +55,22 @@
     <section aria-labelledby="results-title">
       <div class="results-heading">
         <h2 id="results-title">{{ results|length }} {{ 'result' if results|length == 1 else 'results' }}</h2>
-        <span>Cosine similarity</span>
+        <div class="view-toggle" role="group" aria-label="Layout" hidden>
+          {% for option in ("list", "grid") %}
+            <button type="button" class="secondary" data-view="{{ option }}"
+                    aria-pressed="{{ 'true' if view == option else 'false' }}">{{ option|title }}</button>
+          {% endfor %}
+        </div>
       </div>
-      <ol class="results">
+      <div class="score-heading">Cosine similarity</div>
+      <ol class="results" data-view="{{ view }}">
         {% for result in results %}
           <li class="result">
             {% if result.preview %}
               <a class="thumb glightbox" href="{{ result.preview }}" data-type="image" data-gallery="search-results"
                  target="_blank" rel="noopener" aria-label="Open {{ result.name }}">
                 <img loading="lazy" alt="" src="{{ result.preview }}">
+                <span class="glightbox-desc" hidden>{{ result.path }}</span>
               </a>
             {% elif result.is_image %}
               <span class="thumb unavailable" aria-hidden="true">No preview</span>

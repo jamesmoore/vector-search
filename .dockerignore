@@ -5,6 +5,7 @@
 !vector_scan/web.css
 !vector_scan/scan.js
 !vector_scan/lightbox.js
+!vector_scan/view.js
 !requirements.txt
 !vector_scan/templates/
 !vector_scan/templates/*.html
