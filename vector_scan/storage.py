@@ -14,6 +14,14 @@ class IndexedFile:
     content: ContentKey
 
 
+@dataclass(frozen=True)
+class RankedFile:
+    path: str
+    content: ContentKey
+    chunk: int
+    score: float
+
+
 class StorageError(Exception):
     """The index storage operation failed."""
 
@@ -38,5 +46,11 @@ class IndexStore(Protocol):
     def live_chunks(self, configuration: str) -> Iterable[tuple[ContentKey, int, Vector]]: ...
 
     def get_vector(self, configuration: str, content: ContentKey, chunk: int) -> Vector | None: ...
+
+    def rank_vectors(
+        self, configuration: str, query: Vector, limit: int, *,
+        filename_filter: str = "", exclude_path: str | None = None,
+        media_types: Sequence[str] = (),
+    ) -> tuple[list[RankedFile], int]: ...
 
     def files(self) -> Iterable[IndexedFile]: ...
