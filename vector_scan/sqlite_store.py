@@ -70,9 +70,14 @@ class SQLiteStore:
         mtime_ns, size, digest, media_type = row
         return IndexedFile(path, mtime_ns, size, (digest, media_type))
 
-    def get_file_path(self, file_id: int) -> str | None:
-        row = self._db.execute("SELECT path FROM files WHERE rowid = ?", (file_id,)).fetchone()
-        return row[0] if row else None
+    def get_file_by_id(self, file_id: int) -> IndexedFile | None:
+        row = self._db.execute(
+            "SELECT path, mtime_ns, size, hash, media_type FROM files WHERE rowid = ?", (file_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        path, mtime_ns, size, digest, media_type = row
+        return IndexedFile(path, mtime_ns, size, (digest, media_type))
 
     def put_file(self, file: IndexedFile) -> None:
         self._db.execute(

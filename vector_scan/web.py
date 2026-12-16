@@ -26,7 +26,8 @@ from .sqlite_store import SQLiteStore
 from .storage import StorageError
 
 PREVIEW_FILE_ID = Struct(">q")
-PREVIEW_SIGNATURE_SIZE = 32
+SIMILARITY_FILE_CHUNK = Struct(">qq")
+SIGNATURE_SIZE = 32
 MAX_QUERY_LENGTH = 1000
 MAX_FORM_BYTES = 16_384
 MAX_FILENAME_FILTER_LENGTH = 255
@@ -40,6 +41,20 @@ FILE_TYPES = {
 SEARCH_OPTIONS_ERROR = (
     f"Use at most {MAX_FILENAME_FILTER_LENGTH} path characters, choose a file type, and select 10, 50, or 100 results."
 )
+
+
+def _decode_reference(token: str, reference_size: int) -> tuple[bytes, bytes] | None:
+    size = reference_size + SIGNATURE_SIZE
+    if len(token) != (4 * size + 2) // 3:
+        return None
+    try:
+        padded = token + "=" * (-len(token) % 4)
+        payload = base64.b64decode(padded, altchars=b"-_", validate=True)
+    except ValueError:
+        return None
+    if len(payload) != size:
+        return None
+    return payload[:reference_size], payload[reference_size:]
 
 
 class SearchServer(ThreadingHTTPServer):
@@ -106,40 +121,46 @@ class SearchServer(ThreadingHTTPServer):
     def preview_path(self, token: str) -> Path | None:
         if not self.media_roots:
             return None
-        try:
-            padded = token + "=" * (-len(token) % 4)
-            payload = base64.b64decode(padded, altchars=b"-_", validate=True)
-        except ValueError:
+        parts = _decode_reference(token, PREVIEW_FILE_ID.size)
+        if parts is None:
             return None
-        if len(payload) != PREVIEW_FILE_ID.size + PREVIEW_SIGNATURE_SIZE:
-            return None
-        packed_id, signature = payload[:PREVIEW_FILE_ID.size], payload[PREVIEW_FILE_ID.size:]
+        packed_id, signature = parts
         file_id, = PREVIEW_FILE_ID.unpack(packed_id)
         with closing(SQLiteStore(self.database, read_only=True)) as store:
-            raw_path = store.get_file_path(file_id)
-        if raw_path is None:
+            file = store.get_file_by_id(file_id)
+        if file is None:
             return None
         # Binding the signature to the path invalidates links if SQLite reuses the row ID.
-        expected = hmac.digest(self.preview_key, packed_id + raw_path.encode(), "sha256")
+        expected = hmac.digest(self.preview_key, packed_id + file.path.encode(), "sha256")
         if not hmac.compare_digest(signature, expected):
             return None
-        return self.image_path(raw_path)
+        return self.image_path(file.path)
 
-    def similarity_token(self, source: VectorReference) -> str:
-        payload = json.dumps([source.configuration, source.path, source.content, source.chunk]).encode()
-        encoded = base64.urlsafe_b64encode(payload).decode()
-        signature = hmac.digest(self.similarity_key, encoded.encode(), "sha256").hex()
-        return f"{signature}.{encoded}"
+    def _similarity_signature(self, packed_reference: bytes, source: VectorReference) -> bytes:
+        # The path and content key bind the signature and stay out of the URL.
+        binding = json.dumps([source.configuration, source.path, source.content]).encode()
+        return hmac.digest(self.similarity_key, packed_reference + binding, "sha256")
 
-    def similarity_source(self, token: str) -> VectorReference | None:
-        signature, separator, encoded = token.partition(".")
-        if not separator or not token.isascii():
+    def similarity_token(self, file_id: int, source: VectorReference) -> str:
+        packed_reference = SIMILARITY_FILE_CHUNK.pack(file_id, source.chunk)
+        signature = self._similarity_signature(packed_reference, source)
+        return base64.urlsafe_b64encode(packed_reference + signature).decode().rstrip("=")
+
+    def similarity_source(self, store: SQLiteStore, token: str) -> VectorReference | None:
+        parts = _decode_reference(token, SIMILARITY_FILE_CHUNK.size)
+        if parts is None:
             return None
-        expected = hmac.digest(self.similarity_key, encoded.encode(), "sha256").hex()
-        if not hmac.compare_digest(signature, expected):
+        packed_reference, signature = parts
+        file_id, chunk = SIMILARITY_FILE_CHUNK.unpack(packed_reference)
+        if chunk < 0:
             return None
-        configuration, path, (digest, media_type), chunk = json.loads(base64.urlsafe_b64decode(encoded))
-        return VectorReference(configuration, path, (digest, media_type), chunk)
+        file = store.get_file_by_id(file_id)
+        if file is None:
+            return None
+        source = VectorReference(self.embedder.configuration, file.path, file.content, chunk)
+        if not hmac.compare_digest(signature, self._similarity_signature(packed_reference, source)):
+            return None
+        return source
 
 
 class SearchHandler(BaseHTTPRequestHandler):
@@ -281,24 +302,24 @@ class SearchHandler(BaseHTTPRequestHandler):
 
     def _similar(self, token: str, filename_filter: str, limit: str, file_type: str) -> None:
         started = perf_counter()
-        source = self.server.similarity_source(token)
-        if source is None:
-            self._page(
-                error="This similarity link is invalid or expired. Run a new search to continue.",
-                status=HTTPStatus.NOT_FOUND,
-            )
-            return
         options = self._search_options(filename_filter, limit, file_type)
-        options.update(source_token=token, source_name=Path(source.path).name)
-        if (
-            len(filename_filter) > MAX_FILENAME_FILTER_LENGTH
-            or limit not in RESULT_LIMITS or file_type not in FILE_TYPES
-        ):
-            self._page(error=SEARCH_OPTIONS_ERROR, status=HTTPStatus.BAD_REQUEST, **options)
-            return
         timings = SearchTimings()
         try:
             with closing(SQLiteStore(self.server.database, read_only=True)) as store:
+                source = self.server.similarity_source(store, token)
+                if source is None:
+                    self._page(
+                        error="This similarity link is invalid or expired. Run a new search to continue.",
+                        status=HTTPStatus.NOT_FOUND, **options,
+                    )
+                    return
+                options.update(source_token=token, source_name=Path(source.path).name)
+                if (
+                    len(filename_filter) > MAX_FILENAME_FILTER_LENGTH
+                    or limit not in RESULT_LIMITS or file_type not in FILE_TYPES
+                ):
+                    self._page(error=SEARCH_OPTIONS_ERROR, status=HTTPStatus.BAD_REQUEST, **options)
+                    return
                 matches = find_similar(
                     store, source, int(limit), filename_filter=filename_filter,
                     media_types=FILE_TYPES[file_type][1], timings=timings,
@@ -400,7 +421,7 @@ class SearchHandler(BaseHTTPRequestHandler):
                 path = Path(match.path)
                 is_image = path.suffix.lower() in IMAGE_TYPES
                 similar_url = "/similar?" + urlencode({
-                    "source": self.server.similarity_token(match.reference),
+                    "source": self.server.similarity_token(match.file_id, match.reference),
                     "filename": filename_filter,
                     "type": file_type,
                     "limit": limit,
