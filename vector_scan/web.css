@@ -32,6 +32,15 @@ button:hover { background: #174a37; }
 .result + .result { border-top: 1px solid var(--line); }
 .thumb { display: grid; place-items: center; width: clamp(3.25rem, 10vw, 5rem); aspect-ratio: 1; border-radius: .35rem; overflow: hidden; background: #edf2e9; color: var(--muted); }
 .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.thumb-wrap { position: relative; }
+.thumb-download { position: absolute; inset: auto .25rem .25rem auto; display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid #fff; border-radius: .35rem; color: #fff; background: #172823; font-size: 1.125rem; line-height: 1; text-decoration: none; }
+.thumb-download:hover { background: var(--accent); }
+.thumb-download { opacity: 0; pointer-events: none; }
+.thumb-wrap:hover .thumb-download,
+.thumb-wrap:focus-within .thumb-download { opacity: 1; pointer-events: auto; }
+@media (hover: none) and (pointer: coarse) {
+  .thumb-download { opacity: 1; pointer-events: auto; }
+}
 .unavailable { text-align: center; font-size: .65rem; }
 .document { display: block; width: 1.25rem; height: 1.55rem; border: 2px solid var(--accent); border-radius: .2rem .45rem .2rem .2rem; position: relative; }
 .document::after { content: ""; position: absolute; top: .5rem; inset-inline: .2rem; height: .35rem; border-block: 1px solid var(--accent); }

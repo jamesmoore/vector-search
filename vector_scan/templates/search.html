@@ -78,11 +78,15 @@
         {% for result in results %}
           <li class="result">
             {% if result.preview %}
-              <a class="thumb glightbox" href="{{ result.preview }}" data-type="image" data-gallery="search-results"
-                 target="_blank" rel="noopener" aria-label="Open {{ result.name }}">
-                <img loading="lazy" alt="" src="{{ result.preview }}">
-                <span class="glightbox-desc" hidden>{{ result.path }}</span>
-              </a>
+              <div class="thumb-wrap">
+                <a class="thumb glightbox" href="{{ result.preview }}" data-type="image" data-gallery="search-results"
+                   target="_blank" rel="noopener" aria-label="Open {{ result.name }}">
+                  <img loading="lazy" alt="" src="{{ result.preview }}">
+                  <span class="glightbox-desc" hidden>{{ result.path }}</span>
+                </a>
+                <a class="thumb-download" href="{{ result.preview }}?download=1" download
+                   aria-label="Download {{ result.name }}" title="Download"><span aria-hidden="true">↓</span></a>
+              </div>
             {% elif result.is_image %}
               <span class="thumb unavailable" aria-hidden="true">No preview</span>
             {% else %}

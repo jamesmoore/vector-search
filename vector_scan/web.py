@@ -213,7 +213,7 @@ class SearchHandler(BaseHTTPRequestHandler):
         elif path == "/web.css":
             self._bytes(HTTPStatus.OK, "text/css; charset=utf-8", self.server.stylesheet)
         elif path.startswith("/preview/"):
-            self._preview(path.removeprefix("/preview/"))
+            self._preview(path.removeprefix("/preview/"), download=url.query == "download=1")
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -347,7 +347,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             (finished - page_started) * 1000, (finished - started) * 1000,
         )
 
-    def _preview(self, token: str) -> None:
+    def _preview(self, token: str, *, download: bool = False) -> None:
         try:
             path = self.server.preview_path(token)
         except (StorageError, OSError):
@@ -364,13 +364,13 @@ class SearchHandler(BaseHTTPRequestHandler):
         with source:
             self._headers(
                 HTTPStatus.OK, IMAGE_TYPES[path.suffix.lower()], fstat(source.fileno()).st_size,
-                download_name=path.name,
+                download_name=path.name, attachment=download,
             )
             shutil.copyfileobj(source, self.wfile)
 
     def _headers(
         self, status: HTTPStatus, content_type: str, length: int, *,
-        lightbox: bool = False, download_name: str | None = None,
+        lightbox: bool = False, download_name: str | None = None, attachment: bool = False,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -381,8 +381,9 @@ class SearchHandler(BaseHTTPRequestHandler):
                 for char in download_name
             )
             encoded = quote(download_name, safe="")
+            disposition = "attachment" if attachment else "inline"
             self.send_header(
-                "Content-Disposition", f"inline; filename=\"{fallback}\"; filename*=UTF-8''{encoded}",
+                "Content-Disposition", f"{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{encoded}",
             )
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
