@@ -18,7 +18,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoes
 from .embedding import Embedder, EmbeddingError
 from .endpoints import EndpointSettings, NoEndpointError
 from .index import (
-    IMAGE_TYPES, Match, SearchTimings, SourceNotIndexed, VectorReference, find_similar_images, search,
+    IMAGE_TYPES, Match, SearchTimings, SourceNotIndexed, VectorReference, find_similar, search,
 )
 from .scan_jobs import ScanJobs
 from .sqlite_store import SQLiteStore
@@ -29,8 +29,13 @@ MAX_FORM_BYTES = 16_384
 MAX_FILENAME_FILTER_LENGTH = 255
 RESULT_LIMITS = ("10", "50", "100")
 DEFAULT_RESULT_LIMIT = RESULT_LIMITS[0]
+FILE_TYPES = {
+    "all": ("All files", ()),
+    "images": ("Images", tuple(dict.fromkeys(IMAGE_TYPES.values()))),
+    "documents": ("Documents", ("text/plain",)),
+}
 SEARCH_OPTIONS_ERROR = (
-    f"Use at most {MAX_FILENAME_FILTER_LENGTH} filename characters and select 10, 50, or 100 results."
+    f"Use at most {MAX_FILENAME_FILTER_LENGTH} path characters, choose a file type, and select 10, 50, or 100 results."
 )
 
 
@@ -140,7 +145,7 @@ class SearchHandler(BaseHTTPRequestHandler):
                 return
             self._search(
                 query, form.get("filename", [""])[0].strip(),
-                form.get("limit", [DEFAULT_RESULT_LIMIT])[0],
+                form.get("limit", [DEFAULT_RESULT_LIMIT])[0], form.get("type", ["all"])[0],
             )
         elif path == "/similar":
             try:
@@ -150,7 +155,7 @@ class SearchHandler(BaseHTTPRequestHandler):
                 return
             self._similar(
                 form.get("source", [""])[0], form.get("filename", [""])[0].strip(),
-                form.get("limit", [DEFAULT_RESULT_LIMIT])[0],
+                form.get("limit", [DEFAULT_RESULT_LIMIT])[0], form.get("type", ["all"])[0],
             )
         elif self.server.endpoints and path == "/endpoints":
             self._endpoints_page()
@@ -210,16 +215,19 @@ class SearchHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.BAD_REQUEST)
             return
 
-    def _search(self, query: str, filename_filter: str, limit: str) -> None:
+    def _search(self, query: str, filename_filter: str, limit: str, file_type: str) -> None:
         started = perf_counter()
-        options = self._search_options(filename_filter, limit)
+        options = self._search_options(filename_filter, limit, file_type)
         if not 0 < len(query) <= MAX_QUERY_LENGTH:
             self._page(
                 query[:MAX_QUERY_LENGTH], error=f"Enter between 1 and {MAX_QUERY_LENGTH} characters.",
                 status=HTTPStatus.BAD_REQUEST, **options,
             )
             return
-        if len(filename_filter) > MAX_FILENAME_FILTER_LENGTH or limit not in RESULT_LIMITS:
+        if (
+            len(filename_filter) > MAX_FILENAME_FILTER_LENGTH
+            or limit not in RESULT_LIMITS or file_type not in FILE_TYPES
+        ):
             self._page(
                 query, error=SEARCH_OPTIONS_ERROR,
                 status=HTTPStatus.BAD_REQUEST, **options,
@@ -230,7 +238,8 @@ class SearchHandler(BaseHTTPRequestHandler):
             with closing(SQLiteStore(self.server.database, read_only=True)) as store:
                 matches = search(
                     store, self.server.active_embedder(), query, int(limit),
-                    filename_filter=filename_filter, timings=timings,
+                    filename_filter=filename_filter, media_types=FILE_TYPES[file_type][1],
+                    timings=timings,
                 )
         except NoEndpointError as error:
             self._page(query, error=str(error), status=HTTPStatus.SERVICE_UNAVAILABLE, **options)
@@ -246,13 +255,14 @@ class SearchHandler(BaseHTTPRequestHandler):
             self._timed_results("text", started, timings, matches, query=query, **options)
 
     @staticmethod
-    def _search_options(filename_filter: str, limit: str) -> dict[str, str]:
+    def _search_options(filename_filter: str, limit: str, file_type: str) -> dict[str, str]:
         return {
             "filename_filter": filename_filter[:MAX_FILENAME_FILTER_LENGTH],
             "limit": limit if limit in RESULT_LIMITS else DEFAULT_RESULT_LIMIT,
+            "file_type": file_type if file_type in FILE_TYPES else "all",
         }
 
-    def _similar(self, token: str, filename_filter: str, limit: str) -> None:
+    def _similar(self, token: str, filename_filter: str, limit: str, file_type: str) -> None:
         started = perf_counter()
         source = self.server.similarity_source(token)
         if source is None:
@@ -261,16 +271,20 @@ class SearchHandler(BaseHTTPRequestHandler):
                 status=HTTPStatus.NOT_FOUND,
             )
             return
-        options = self._search_options(filename_filter, limit)
+        options = self._search_options(filename_filter, limit, file_type)
         options.update(source_token=token, source_name=Path(source.path).name)
-        if len(filename_filter) > MAX_FILENAME_FILTER_LENGTH or limit not in RESULT_LIMITS:
+        if (
+            len(filename_filter) > MAX_FILENAME_FILTER_LENGTH
+            or limit not in RESULT_LIMITS or file_type not in FILE_TYPES
+        ):
             self._page(error=SEARCH_OPTIONS_ERROR, status=HTTPStatus.BAD_REQUEST, **options)
             return
         timings = SearchTimings()
         try:
             with closing(SQLiteStore(self.server.database, read_only=True)) as store:
-                matches = find_similar_images(
-                    store, source, int(limit), filename_filter=filename_filter, timings=timings,
+                matches = find_similar(
+                    store, source, int(limit), filename_filter=filename_filter,
+                    media_types=FILE_TYPES[file_type][1], timings=timings,
                 )
         except SourceNotIndexed as error:
             self._page(error=str(error), status=HTTPStatus.NOT_FOUND, **options)
@@ -341,7 +355,7 @@ class SearchHandler(BaseHTTPRequestHandler):
 
     def _page(
         self, query: str = "", matches: list[Match] | None = None,
-        *, filename_filter: str = "", limit: str = DEFAULT_RESULT_LIMIT,
+        *, filename_filter: str = "", limit: str = DEFAULT_RESULT_LIMIT, file_type: str = "all",
         source_token: str = "", source_name: str = "", elapsed_ms: float | None = None,
         error: str = "", status: HTTPStatus = HTTPStatus.OK,
     ) -> None:
@@ -354,6 +368,7 @@ class SearchHandler(BaseHTTPRequestHandler):
                 similar_url = "/similar?" + urlencode({
                     "source": self.server.similarity_token(match.reference),
                     "filename": filename_filter,
+                    "type": file_type,
                     "limit": limit,
                 })
                 results.append({
@@ -370,6 +385,7 @@ class SearchHandler(BaseHTTPRequestHandler):
             lightbox=any(result["preview"] for result in results or []),
             max_query_length=MAX_QUERY_LENGTH, filename_filter=filename_filter,
             max_filename_filter_length=MAX_FILENAME_FILTER_LENGTH, limit=limit, result_limits=RESULT_LIMITS,
+            file_type=file_type, file_types=FILE_TYPES,
             source_token=source_token, source_name=source_name, elapsed_ms=elapsed_ms, view=self._view(),
         )
 

@@ -65,8 +65,8 @@ python -m vector_scan serve --host 127.0.0.1 --port 8080 --media-root ./document
 ```
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The UI shows cosine scores for the top 10, 50, or 100 matches. The optional
-filename filter matches a case-insensitive substring of the filename, including
-its extension. An image preview is available when its
+path filter matches a case-insensitive substring of the full indexed path.
+The file type selector offers All files, Images, and Documents. An image preview is available when its
 indexed path resolves to an existing image inside an allowed media root.
 Repeat `--media-root` to allow more directories. Click a thumbnail to open the
 GLightbox gallery. The browser loads GLightbox from jsDelivr and can still
@@ -87,16 +87,16 @@ The web UI serves image previews from the original files. It has no login.
 Keep it on loopback or restrict access to trusted users through your existing
 network or proxy.
 
-Click **Find similar images** on a result to search using its stored vector.
+Click **Find similar** on a result to search using its stored vector.
 For a text result, this uses the best-matching chunk. The source file is
-omitted, and copies at other paths can still appear. The filename filter,
+omitted, and copies at other paths can still appear. The path and file type filters,
 result count, image previews, and gallery also work in this mode. Similarity
 search uses SQLite alone and works even if llama.cpp is unavailable. Open
 similarity links remain valid until the web server restarts or the source
 changes in the index.
 
 Successful web searches log the number of vectors scored and results returned,
-plus embedding, ranking, page, and total times in milliseconds. Similar-image
+plus embedding, ranking, page, and total times in milliseconds. Similarity
 searches have zero embedding time. Page time covers server-side result
 preparation and the HTML response. Preview downloads are separate requests.
 

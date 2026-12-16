@@ -188,13 +188,15 @@ class SQLiteStore:
 
         # Materialize scores once so the chunk ranking and timing count use the same rows.
         rows = self._db.execute(f"""
-            WITH scored AS MATERIALIZED (
+            WITH eligible_files AS NOT MATERIALIZED (
+                SELECT f.path, f.hash, f.media_type FROM files f WHERE {path_filter}
+            ), scored AS MATERIALIZED (
                 SELECT e.hash, e.media_type, e.chunk,
                        max(-1.0, min(1.0, 1.0 - vec_distance_cosine(e.vector, :query))) AS score
                 FROM embeddings e
                 WHERE e.configuration = :configuration {media_clause}
                   AND EXISTS (
-                      SELECT 1 FROM files f WHERE f.hash = e.hash AND f.media_type = e.media_type
+                      SELECT 1 FROM eligible_files f WHERE f.hash = e.hash AND f.media_type = e.media_type
                   )
             ), ranked_chunks AS (
                 SELECT hash, media_type, chunk, score,
@@ -205,8 +207,8 @@ class SQLiteStore:
             ), top_files AS (
                 SELECT f.path, r.hash, r.media_type, r.chunk, r.score
                 FROM ranked_chunks r
-                JOIN files f ON f.hash = r.hash AND f.media_type = r.media_type
-                WHERE r.position = 1 AND {path_filter}
+                JOIN eligible_files f ON f.hash = r.hash AND f.media_type = r.media_type
+                WHERE r.position = 1
                 ORDER BY r.score DESC, f.path
                 LIMIT :limit
             )

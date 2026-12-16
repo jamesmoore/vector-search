@@ -155,7 +155,8 @@ def _document_vectors(embedder: Embedder, data: bytes, media_type: str) -> list[
 
 def search(
     store: IndexStore, embedder: Embedder, query: str, limit: int = 10,
-    *, filename_filter: str = "", timings: SearchTimings | None = None,
+    *, filename_filter: str = "", media_types: tuple[str, ...] = (),
+    timings: SearchTimings | None = None,
 ) -> list[Match]:
     if not query.strip() or limit < 1:
         raise ValueError("Search requires non-empty text and a positive result limit")
@@ -167,12 +168,16 @@ def search(
     if timings is not None:
         timings.embedding_seconds = perf_counter() - started
     with store.transaction():
-        return _rank(store, embedder.configuration, query_vector, limit, filename_filter, timings=timings)
+        return _rank(
+            store, embedder.configuration, query_vector, limit, filename_filter,
+            media_types=media_types, timings=timings,
+        )
 
 
-def find_similar_images(
+def find_similar(
     store: IndexStore, source: VectorReference, limit: int = 10,
-    *, filename_filter: str = "", timings: SearchTimings | None = None,
+    *, filename_filter: str = "", media_types: tuple[str, ...] = (),
+    timings: SearchTimings | None = None,
 ) -> list[Match]:
     if limit < 1:
         raise ValueError("Search requires a positive result limit")
@@ -188,20 +193,21 @@ def find_similar_images(
             raise StorageError("Invalid source vector in the index")
         return _rank(
             store, source.configuration, vector,
-            limit, filename_filter, similar_to=source.path, timings=timings,
+            limit, filename_filter, similar_to=source.path, media_types=media_types, timings=timings,
         )
 
 
 def _rank(
     store: IndexStore, configuration: str, query_vector: Vector, limit: int,
-    filename_filter: str, *, similar_to: str | None = None, timings: SearchTimings | None = None,
+    filename_filter: str, *, similar_to: str | None = None, media_types: tuple[str, ...] = (),
+    timings: SearchTimings | None = None,
 ) -> list[Match]:
     started = perf_counter()
     ranked, vectors_scored = store.rank_vectors(
         configuration, query_vector, limit,
         filename_filter=filename_filter.strip().casefold(),
         exclude_path=similar_to,
-        media_types=tuple(dict.fromkeys(IMAGE_TYPES.values())) if similar_to is not None else (),
+        media_types=media_types,
     )
     results = [
         Match(row.path, row.score, VectorReference(configuration, row.path, row.content, row.chunk))
