@@ -1,7 +1,8 @@
 # vector-scan
 
 Index local files in SQLite and search them with text using a llama.cpp
-embedding server. The scan and search commands use only the Python standard library. The web UI uses Jinja.
+embedding server. Search uses the sqlite-vec extension for exact cosine
+ranking. The web UI uses Jinja.
 
 Set `VECTOR_SCAN_URL` to the base URL of a running llama.cpp embedding
 server for CLI scans and searches. The web UI can use that URL or an endpoint
@@ -28,9 +29,11 @@ docker run --rm --env VECTOR_SCAN_URL \
 Keep the input mount at the same container path across scans. Results report
 absolute paths as seen by the scanner.
 
-Run locally from this directory with Python 3.10+ using
-`python -m vector_scan scan --path ./documents` and
-`python -m vector_scan search "a photo of a lighthouse"`.
+For native use, install dependencies with `python -m pip install -r requirements.txt`
+in a Python 3.10+ environment with SQLite extension loading enabled. Then run
+`python -m vector_scan scan --path ./documents` or
+`python -m vector_scan search "a photo of a lighthouse"`. The Docker image
+includes the dependencies.
 
 | Environment variable | Default |
 | --- | --- |
@@ -52,14 +55,7 @@ first frame. Browser previews can still show the animation.
 
 ## Web search
 
-For a native installation, install the web UI dependency first:
-
-```sh
-python -m pip install -r requirements.txt
-```
-
-The Docker image includes this dependency. Web templates live in
-`vector_scan/templates/`.
+Web templates live in `vector_scan/templates/`.
 
 Populate the index with `scan` or through the Scan page. Start the web UI
 with the same `VECTOR_SCAN_MODEL` and `VECTOR_SCAN_DB` as the CLI.
@@ -69,8 +65,8 @@ python -m vector_scan serve --host 127.0.0.1 --port 8080 --media-root ./document
 ```
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The UI shows cosine scores for the top 10, 50, or 100 matches. The optional
-filename filter matches a case-insensitive substring of the filename, including
-its extension. An image preview is available when its
+path filter matches a case-insensitive substring of the full indexed path.
+The file type selector offers All files, Images, and Documents. An image preview is available when its
 indexed path resolves to an existing image inside an allowed media root.
 Repeat `--media-root` to allow more directories. Click a thumbnail to open the
 GLightbox gallery. The browser loads GLightbox from jsDelivr and can still
@@ -91,16 +87,16 @@ The web UI serves image previews from the original files. It has no login.
 Keep it on loopback or restrict access to trusted users through your existing
 network or proxy.
 
-Click **Find similar images** on a result to search using its stored vector.
+Click **Find similar** on a result to search using its stored vector.
 For a text result, this uses the best-matching chunk. The source file is
-omitted, and copies at other paths can still appear. The filename filter,
+omitted, and copies at other paths can still appear. The path and file type filters,
 result count, image previews, and gallery also work in this mode. Similarity
 search uses SQLite alone and works even if llama.cpp is unavailable. Open
 similarity links remain valid until the web server restarts or the source
 changes in the index.
 
 Successful web searches log the number of vectors scored and results returned,
-plus embedding, ranking, page, and total times in milliseconds. Similar-image
+plus embedding, ranking, page, and total times in milliseconds. Similarity
 searches have zero embedding time. Page time covers server-side result
 preparation and the HTML response. Preview downloads are separate requests.
 
@@ -153,7 +149,7 @@ Search-only deployments can use `--read-only` with a read-only database mount.
   reuse the completed work.
 - A file that fails to update keeps its last indexed contents, if any.
   The scan reports file errors and returns a nonzero exit status.
-- Search uses exact cosine similarity and the best chunk per file. Duplicate
+- Search uses exact cosine similarity inside SQLite and the best chunk per file. Duplicate
   paths are returned individually. If the model behind the same alias changes,
   use a fresh database or a new model alias.
 - A future web UI can call `scan(store, embedder, root)` and
@@ -161,5 +157,10 @@ Search-only deployments can use `--read-only` with a read-only database mount.
   depend on the `IndexStore` interface in `vector_scan.storage`. The CLI
   opens a `SQLiteStore` from `vector_scan.sqlite_store`. Existing index
   files use the same schema and vector format.
+
+## Development
+
+See the [database schema](docs/database.md) for the table relationships, storage
+format, and scan and search behaviour.
 
 [llama.cpp embedding API](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1embeddings-openai-compatible-embeddings-api)

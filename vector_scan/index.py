@@ -48,6 +48,7 @@ class Match:
     path: str
     score: float
     reference: VectorReference
+    file_id: int
 
 
 def scan(
@@ -155,7 +156,8 @@ def _document_vectors(embedder: Embedder, data: bytes, media_type: str) -> list[
 
 def search(
     store: IndexStore, embedder: Embedder, query: str, limit: int = 10,
-    *, filename_filter: str = "", timings: SearchTimings | None = None,
+    *, filename_filter: str = "", media_types: tuple[str, ...] = (),
+    timings: SearchTimings | None = None,
 ) -> list[Match]:
     if not query.strip() or limit < 1:
         raise ValueError("Search requires non-empty text and a positive result limit")
@@ -167,12 +169,16 @@ def search(
     if timings is not None:
         timings.embedding_seconds = perf_counter() - started
     with store.transaction():
-        return _rank(store, embedder.configuration, query_vector, limit, filename_filter, timings=timings)
+        return _rank(
+            store, embedder.configuration, query_vector, limit, filename_filter,
+            media_types=media_types, timings=timings,
+        )
 
 
-def find_similar_images(
+def find_similar(
     store: IndexStore, source: VectorReference, limit: int = 10,
-    *, filename_filter: str = "", timings: SearchTimings | None = None,
+    *, filename_filter: str = "", media_types: tuple[str, ...] = (),
+    timings: SearchTimings | None = None,
 ) -> list[Match]:
     if limit < 1:
         raise ValueError("Search requires a positive result limit")
@@ -187,41 +193,30 @@ def find_similar_images(
         if not norm or not math.isfinite(norm):
             raise StorageError("Invalid source vector in the index")
         return _rank(
-            store, source.configuration, tuple(value / norm for value in vector),
-            limit, filename_filter, similar_to=source.path, timings=timings,
+            store, source.configuration, vector,
+            limit, filename_filter, similar_to=source.path, media_types=media_types, timings=timings,
         )
 
 
 def _rank(
     store: IndexStore, configuration: str, query_vector: Vector, limit: int,
-    filename_filter: str, *, similar_to: str | None = None, timings: SearchTimings | None = None,
+    filename_filter: str, *, similar_to: str | None = None, media_types: tuple[str, ...] = (),
+    timings: SearchTimings | None = None,
 ) -> list[Match]:
     started = perf_counter()
-    vectors_scored = 0
-    filename_filter = filename_filter.strip().casefold()
-    images_only = similar_to is not None
-    best: dict[ContentKey, tuple[float, int]] = {}
-    for content, chunk, vector in store.live_chunks(configuration):
-        if images_only and content[1] not in IMAGE_TYPES.values():
-            continue
-        if len(vector) != len(query_vector):
-            raise EmbeddingError("Vector dimensions differ; check the model and rebuild the index")
-        vectors_scored += 1
-        score = max(-1.0, min(sum(a * b for a, b in zip(query_vector, vector)), 1.0))
-        previous = best.get(content)
-        if previous is None or (score, -chunk) > (previous[0], -previous[1]):
-            best[content] = (score, chunk)
-
-    matches = []
-    for file in store.files():
-        if file.path == similar_to or file.content not in best:
-            continue
-        if filename_filter and filename_filter not in file.path.casefold():
-            continue
-        score, chunk = best[file.content]
-        reference = VectorReference(configuration, file.path, file.content, chunk)
-        matches.append(Match(file.path, score, reference))
-    results = sorted(matches, key=lambda match: (-match.score, match.path))[:limit]
+    ranked, vectors_scored = store.rank_vectors(
+        configuration, query_vector, limit,
+        filename_filter=filename_filter.strip().casefold(),
+        exclude_path=similar_to,
+        media_types=media_types,
+    )
+    results = [
+        Match(
+            row.path, row.score, VectorReference(configuration, row.path, row.content, row.chunk),
+            row.file_id,
+        )
+        for row in ranked
+    ]
     if timings is not None:
         timings.ranking_seconds = perf_counter() - started
         timings.vectors_scored = vectors_scored
