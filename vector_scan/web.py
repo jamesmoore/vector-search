@@ -10,8 +10,9 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from os import fstat
 from pathlib import Path
+from struct import Struct
 from time import perf_counter
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
@@ -24,6 +25,8 @@ from .scan_jobs import ScanJobs
 from .sqlite_store import SQLiteStore
 from .storage import StorageError
 
+PREVIEW_FILE_ID = Struct(">q")
+PREVIEW_SIGNATURE_SIZE = 32
 MAX_QUERY_LENGTH = 1000
 MAX_FORM_BYTES = 16_384
 MAX_FILENAME_FILTER_LENGTH = 255
@@ -92,21 +95,35 @@ class SearchServer(ThreadingHTTPServer):
             pass
         return None
 
-    def preview_url(self, raw_path: str) -> str | None:
+    def preview_url(self, file_id: int, raw_path: str) -> str | None:
         if not self.media_roots or self.image_path(raw_path) is None:
             return None
-        path = base64.urlsafe_b64encode(raw_path.encode()).decode()
-        signature = hmac.digest(self.preview_key, path.encode(), "sha256").hex()
-        return f"/preview/{signature}/{path}"
+        packed_id = PREVIEW_FILE_ID.pack(file_id)
+        signature = hmac.digest(self.preview_key, packed_id + raw_path.encode(), "sha256")
+        token = base64.urlsafe_b64encode(packed_id + signature).decode().rstrip("=")
+        return f"/preview/{token}"
 
     def preview_path(self, token: str) -> Path | None:
-        signature, separator, encoded = token.partition("/")
-        if not separator or not encoded.isascii():
+        if not self.media_roots:
             return None
-        expected = hmac.digest(self.preview_key, encoded.encode(), "sha256").hex()
-        if not signature.isascii() or not hmac.compare_digest(signature, expected):
+        try:
+            padded = token + "=" * (-len(token) % 4)
+            payload = base64.b64decode(padded, altchars=b"-_", validate=True)
+        except ValueError:
             return None
-        return self.image_path(base64.urlsafe_b64decode(encoded).decode())
+        if len(payload) != PREVIEW_FILE_ID.size + PREVIEW_SIGNATURE_SIZE:
+            return None
+        packed_id, signature = payload[:PREVIEW_FILE_ID.size], payload[PREVIEW_FILE_ID.size:]
+        file_id, = PREVIEW_FILE_ID.unpack(packed_id)
+        with closing(SQLiteStore(self.database, read_only=True)) as store:
+            raw_path = store.get_file_path(file_id)
+        if raw_path is None:
+            return None
+        # Binding the signature to the path invalidates links if SQLite reuses the row ID.
+        expected = hmac.digest(self.preview_key, packed_id + raw_path.encode(), "sha256")
+        if not hmac.compare_digest(signature, expected):
+            return None
+        return self.image_path(raw_path)
 
     def similarity_token(self, source: VectorReference) -> str:
         payload = json.dumps([source.configuration, source.path, source.content, source.chunk]).encode()
@@ -310,7 +327,11 @@ class SearchHandler(BaseHTTPRequestHandler):
         )
 
     def _preview(self, token: str) -> None:
-        path = self.server.preview_path(token)
+        try:
+            path = self.server.preview_path(token)
+        except (StorageError, OSError):
+            self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
+            return
         if path is None:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
@@ -320,15 +341,28 @@ class SearchHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         with source:
-            self._headers(HTTPStatus.OK, IMAGE_TYPES[path.suffix.lower()], fstat(source.fileno()).st_size)
+            self._headers(
+                HTTPStatus.OK, IMAGE_TYPES[path.suffix.lower()], fstat(source.fileno()).st_size,
+                download_name=path.name,
+            )
             shutil.copyfileobj(source, self.wfile)
 
     def _headers(
-        self, status: HTTPStatus, content_type: str, length: int, *, lightbox: bool = False,
+        self, status: HTTPStatus, content_type: str, length: int, *,
+        lightbox: bool = False, download_name: str | None = None,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
+        if download_name is not None:
+            fallback = "".join(
+                char if " " <= char <= "~" and char not in ('"', '\\', "%") else "_"
+                for char in download_name
+            )
+            encoded = quote(download_name, safe="")
+            self.send_header(
+                "Content-Disposition", f"inline; filename=\"{fallback}\"; filename*=UTF-8''{encoded}",
+            )
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -350,7 +384,7 @@ class SearchHandler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
-        # Preview URLs contain signed file paths.
+        # Keep search terms and signed references out of access logs.
         pass
 
     def _page(
@@ -377,7 +411,7 @@ class SearchHandler(BaseHTTPRequestHandler):
                     "directory": str(path.parent),
                     "score": match.score,
                     "is_image": is_image,
-                    "preview": self.server.preview_url(match.path) if is_image else None,
+                    "preview": self.server.preview_url(match.file_id, match.path) if is_image else None,
                     "similar_url": similar_url,
                 })
         self._render(

@@ -48,6 +48,7 @@ class Match:
     path: str
     score: float
     reference: VectorReference
+    file_id: int
 
 
 def scan(
@@ -210,7 +211,10 @@ def _rank(
         media_types=media_types,
     )
     results = [
-        Match(row.path, row.score, VectorReference(configuration, row.path, row.content, row.chunk))
+        Match(
+            row.path, row.score, VectorReference(configuration, row.path, row.content, row.chunk),
+            row.file_id,
+        )
         for row in ranked
     ]
     if timings is not None:

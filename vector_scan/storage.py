@@ -16,6 +16,7 @@ class IndexedFile:
 
 @dataclass(frozen=True)
 class RankedFile:
+    file_id: int
     path: str
     content: ContentKey
     chunk: int

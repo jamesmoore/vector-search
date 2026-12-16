@@ -70,6 +70,10 @@ class SQLiteStore:
         mtime_ns, size, digest, media_type = row
         return IndexedFile(path, mtime_ns, size, (digest, media_type))
 
+    def get_file_path(self, file_id: int) -> str | None:
+        row = self._db.execute("SELECT path FROM files WHERE rowid = ?", (file_id,)).fetchone()
+        return row[0] if row else None
+
     def put_file(self, file: IndexedFile) -> None:
         self._db.execute(
             "INSERT INTO files VALUES (?, ?, ?, ?, ?) "
@@ -189,7 +193,7 @@ class SQLiteStore:
         # Materialize scores once so the chunk ranking and timing count use the same rows.
         rows = self._db.execute(f"""
             WITH eligible_files AS NOT MATERIALIZED (
-                SELECT f.path, f.hash, f.media_type FROM files f WHERE {path_filter}
+                SELECT f.rowid AS file_id, f.path, f.hash, f.media_type FROM files f WHERE {path_filter}
             ), scored AS MATERIALIZED (
                 SELECT e.hash, e.media_type, e.chunk,
                        max(-1.0, min(1.0, 1.0 - vec_distance_cosine(e.vector, :query))) AS score
@@ -205,21 +209,21 @@ class SQLiteStore:
                        ) AS position
                 FROM scored
             ), top_files AS (
-                SELECT f.path, r.hash, r.media_type, r.chunk, r.score
+                SELECT f.file_id, f.path, r.hash, r.media_type, r.chunk, r.score
                 FROM ranked_chunks r
                 JOIN eligible_files f ON f.hash = r.hash AND f.media_type = r.media_type
                 WHERE r.position = 1
                 ORDER BY r.score DESC, f.path
                 LIMIT :limit
             )
-            SELECT t.path, t.hash, t.media_type, t.chunk, t.score, totals.vectors_scored
+            SELECT t.file_id, t.path, t.hash, t.media_type, t.chunk, t.score, totals.vectors_scored
             FROM (SELECT count(*) AS vectors_scored FROM scored) totals
             LEFT JOIN top_files t ON true
             ORDER BY t.score DESC, t.path
         """, params).fetchall()
         return [
-            RankedFile(path, (digest, media_type), chunk, score)
-            for path, digest, media_type, chunk, score, _ in rows
+            RankedFile(file_id, path, (digest, media_type), chunk, score)
+            for file_id, path, digest, media_type, chunk, score, _ in rows
             if path is not None
         ], rows[0][-1]
 
