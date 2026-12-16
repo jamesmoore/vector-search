@@ -158,4 +158,9 @@ Search-only deployments can use `--read-only` with a read-only database mount.
   opens a `SQLiteStore` from `vector_scan.sqlite_store`. Existing index
   files use the same schema and vector format.
 
+## Development
+
+See the [database schema](docs/database.md) for the table relationships, storage
+format, and scan and search behaviour.
+
 [llama.cpp embedding API](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1embeddings-openai-compatible-embeddings-api)
