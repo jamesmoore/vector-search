@@ -4,6 +4,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from os import stat_result
+from io import BytesIO
 from pathlib import Path
 from time import perf_counter
 
@@ -11,7 +12,10 @@ from .embedding import Embedder, EmbeddingError
 from .storage import ContentKey, IndexedFile, IndexStore, StorageError, Vector
 
 TEXT_EXTENSIONS = {".txt", ".md", ".rst", ".log", ".csv", ".tsv", ".json", ".yaml", ".yml"}
-IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif"}
+IMAGE_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
+}
 CHUNK_SIZE = 1200
 CHUNK_OVERLAP = 160
 
@@ -141,7 +145,27 @@ def _file_version(stat: stat_result) -> tuple[int, int, int, int, int]:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
+def _image_to_png(data: bytes, image_format: str) -> bytes:
+    try:
+        from PIL import Image
+    except ImportError as error:
+        raise EmbeddingError(
+            f"{image_format} requires Pillow. Run python -m pip install -r requirements.txt"
+        ) from error
+    try:
+        with Image.open(BytesIO(data), formats=[image_format]) as image:
+            output = BytesIO()
+            image.save(output, format="PNG")
+            return output.getvalue()
+    except (Image.DecompressionBombError, OSError, EOFError, ValueError) as error:
+        raise EmbeddingError(f"Could not decode {image_format} image: {error}") from error
+
+
 def _document_vectors(embedder: Embedder, data: bytes, media_type: str) -> list[Vector]:
+    if media_type in ("image/webp", "image/avif"):
+        # Send the first frame in a format supported across llama.cpp builds.
+        image_format = media_type.removeprefix("image/").upper()
+        return [embedder.image(_image_to_png(data, image_format), "image/png")]
     if media_type != "text/plain":
         return [embedder.image(data, media_type)]
     text = data.decode("utf-8-sig").strip()
